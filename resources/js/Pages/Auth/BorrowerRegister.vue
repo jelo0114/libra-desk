@@ -167,7 +167,7 @@ const submit = () => {
         <!-- Back to Login -->
         <div class="mt-6 border-t border-stone-100 pt-5 text-center">
             <Link
-                href="/login"
+                href="/borrower/login"
                 class="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1B4332] hover:text-[#40916C] transition-colors"
             >
                 <ArrowLeft class="h-4 w-4" />

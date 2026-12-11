@@ -36,7 +36,7 @@ class BorrowerRegistrationController extends Controller
         $borrower->save();
 
         return redirect()
-            ->route('login')
+            ->route('borrower.login')
             ->with('status', 'Account created successfully! Please sign in with your username and access code.');
     }
 }

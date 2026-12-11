@@ -16,7 +16,7 @@ class EnsureUserRole
         $user = $request->user();
 
         if (! $user) {
-            return redirect()->route($request->is('admin/*') ? 'admin.login' : 'login');
+            return redirect()->route('login');
         }
 
         if (! in_array($user->role, $roles, true)) {

@@ -25,7 +25,7 @@ const submit = () => {
 </script>
 
 <template>
-    <Head title="Borrower Login" />
+    <Head title="Login" />
 
     <AuthLayout portal="borrower">
         <div class="mb-6">
@@ -33,7 +33,7 @@ const submit = () => {
                 Welcome Back
             </h1>
             <p class="mt-1.5 text-sm text-gray-600">
-                Sign in to your borrower account to continue.
+                Sign in to your account to continue.
             </p>
         </div>
 

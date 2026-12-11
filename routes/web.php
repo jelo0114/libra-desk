@@ -24,6 +24,11 @@ Route::get('/', function (Request $request, BorrowerAuthController $borrowerAuth
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [BorrowerAuthController::class, 'create'])->name('login');
     Route::post('/login', [BorrowerAuthController::class, 'store'])->name('login.store');
+    Route::get('/admin/login', [AdminAuthController::class, 'create'])->name('admin.login');
+    Route::post('/admin/login', [AdminAuthController::class, 'store'])->name('admin.login.store');
+
+    Route::get('/borrower/login', [BorrowerAuthController::class, 'create'])->name('borrower.login');
+    Route::post('/borrower/login', [BorrowerAuthController::class, 'store'])->name('borrower.login.store');
 
     Route::get('/register', [BorrowerRegistrationController::class, 'create'])->name('register');
     Route::post('/register', [BorrowerRegistrationController::class, 'store'])->name('register.store');

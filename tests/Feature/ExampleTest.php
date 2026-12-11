@@ -7,7 +7,7 @@ use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
-    public function test_home_renders_borrower_login_page_for_guests(): void
+    public function test_home_renders_shared_login_page_for_guests(): void
     {
         $response = $this->get('/');
 

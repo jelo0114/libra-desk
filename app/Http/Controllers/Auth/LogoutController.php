@@ -15,13 +15,19 @@ class LogoutController extends Controller
      */
     public function __invoke(Request $request): RedirectResponse
     {
+        $user = $request->user();
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
+        $loginRoute = $user instanceof User && $user->isAdmin()
+            ? 'login'
+            : 'borrower.login';
+
         return redirect()
-            ->route('login')
+            ->route($loginRoute)
             ->with('status', 'You have been signed out securely.');
     }
 }

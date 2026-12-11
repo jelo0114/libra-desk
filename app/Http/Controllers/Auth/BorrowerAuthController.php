@@ -17,7 +17,7 @@ class BorrowerAuthController extends Controller
     ) {}
 
     /**
-     * Display the borrower login page.
+     * Display the shared login page.
      */
     public function create(): Response
     {
@@ -27,7 +27,7 @@ class BorrowerAuthController extends Controller
     }
 
     /**
-     * Handle an incoming borrower authentication request.
+     * Authenticate either an administrator or a borrower.
      */
     public function store(LoginRequest $request): RedirectResponse
     {

@@ -14,6 +14,14 @@ class AuthenticationTest extends TestCase
 
     public function test_borrower_login_page_can_be_rendered(): void
     {
+        $response = $this->get('/borrower/login');
+
+        $response->assertOk();
+        $response->assertInertia(fn (Assert $page) => $page->component('Auth/BorrowerLogin'));
+    }
+
+    public function test_main_login_page_is_the_shared_login(): void
+    {
         $response = $this->get('/login');
 
         $response->assertOk();
@@ -47,7 +55,7 @@ class AuthenticationTest extends TestCase
             'role' => User::ROLE_ADMIN,
         ]);
 
-        $response->assertRedirect(route('login'));
+        $response->assertRedirect(route('borrower.login'));
         $response->assertSessionHas('status');
         $this->assertGuest();
 
@@ -123,7 +131,7 @@ class AuthenticationTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_admin_credentials_are_rejected_on_borrower_login_page(): void
+    public function test_admin_can_login_from_the_shared_login_page(): void
     {
         User::factory()->admin()->create([
             'username' => 'chief_librarian',
@@ -135,12 +143,17 @@ class AuthenticationTest extends TestCase
             'access_code' => 'AdminPass123',
         ]);
 
-        $response->assertRedirect('/login');
-        $response->assertSessionHasErrors('username');
-        $this->assertGuest();
+        $response->assertRedirect(route('admin.dashboard'));
+        $this->assertAuthenticatedAs(User::query()->where('username', 'chief_librarian')->firstOrFail());
+
+        $this->get('/admin_dashboard')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/admin_dashboard')
+                ->where('admin.username', 'chief_librarian')
+            );
     }
 
-    public function test_borrower_credentials_are_rejected_on_admin_login_page(): void
+    public function test_borrower_credentials_are_rejected_on_admin_only_login_page(): void
     {
         User::factory()->create([
             'username' => 'student_borrower',
@@ -185,8 +198,8 @@ class AuthenticationTest extends TestCase
 
     public function test_role_middleware_prevents_unauthorized_dashboard_access(): void
     {
-        $this->get('/borrower_dashboard')->assertRedirect(route('login'));
-        $this->get('/admin_dashboard')->assertRedirect(route('admin.login'));
+        $this->get('/borrower_dashboard')->assertRedirect(route('borrower.login'));
+        $this->get('/admin_dashboard')->assertRedirect(route('login'));
 
         $borrower = User::factory()->create(['role' => User::ROLE_BORROWER]);
         $this->actingAs($borrower)->get('/admin_dashboard')->assertForbidden();
@@ -204,13 +217,13 @@ class AuthenticationTest extends TestCase
         ]);
 
         for ($i = 0; $i < 5; $i++) {
-            $this->from('/login')->post('/login', [
+            $this->from('/borrower/login')->post('/borrower/login', [
                 'username' => 'throttled_user',
                 'access_code' => 'InvalidCode',
             ])->assertSessionHasErrors('username');
         }
 
-        $lockedResponse = $this->from('/login')->post('/login', [
+        $lockedResponse = $this->from('/borrower/login')->post('/borrower/login', [
             'username' => 'throttled_user',
             'access_code' => 'ValidCode123',
         ]);
@@ -230,7 +243,7 @@ class AuthenticationTest extends TestCase
         $tokenBefore = csrf_token();
 
         $borrowerLogout = $this->post('/logout');
-        $borrowerLogout->assertRedirect(route('login'));
+        $borrowerLogout->assertRedirect(route('borrower.login'));
         $this->assertGuest();
         $this->assertNotSame($tokenBefore, csrf_token());
 
@@ -238,7 +251,7 @@ class AuthenticationTest extends TestCase
         $this->actingAs($admin);
 
         $adminLogout = $this->post('/logout');
-        $adminLogout->assertRedirect(route('admin.login'));
+        $adminLogout->assertRedirect(route('login'));
         $this->assertGuest();
     }
 

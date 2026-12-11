@@ -125,14 +125,14 @@ const submit = () => {
             </button>
         </form>
 
-        <!-- Back to Borrower Login -->
+        <!-- Borrower Login -->
         <div class="mt-6 border-t border-stone-100 pt-5 text-center">
             <Link
-                href="/login"
+                href="/borrower/login"
                 class="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1B4332] hover:text-[#40916C] transition-colors"
             >
-                <ArrowLeft class="h-4 w-4" />
-                <span>Back to Borrower Login</span>
+                <span>Borrower Login</span>
+                <ArrowLeft class="h-4 w-4 rotate-180" />
             </Link>
         </div>
     </AuthLayout>
