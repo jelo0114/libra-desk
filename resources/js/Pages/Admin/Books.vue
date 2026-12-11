@@ -1,74 +1,92 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { computed, reactive, ref, watch } from 'vue';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import SummaryCard from '@/Components/Borrower/SummaryCard.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
 import PaginationBar from '@/Components/Admin/PaginationBar.vue';
-import { useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
-import { BookCheck, BookCopy, BookOpen, LayoutGrid, List, Plus, Search, X } from 'lucide-vue-next';
+import {
+    BookCheck,
+    BookCopy,
+    BookOpen,
+    Eye,
+    LayoutGrid,
+    List,
+    Pencil,
+    Plus,
+    RefreshCw,
+    Search,
+    Trash2,
+    X,
+} from 'lucide-vue-next';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
+const props = defineProps({
+    books: { type: Array, required: true },
+    categories: { type: Array, required: true },
+    summary: { type: Object, required: true },
+    prototypeMode: { type: Boolean, default: false },
+});
 
-const { state, addBook, updateBook, deleteBook } = useAdminPrototype();
-
+const page = usePage();
 const search = ref('');
 const categoryFilter = ref('All');
 const availabilityFilter = ref('All');
 const sortBy = ref('title');
-const viewMode = ref('list');
+const viewModeKey = 'libra-desk:admin-books-view-mode';
+const viewMode = ref(
+    typeof window !== 'undefined' && window.localStorage.getItem(viewModeKey) === 'list'
+        ? 'list'
+        : 'grid'
+);
 const pageNum = ref(1);
 const perPage = 5;
-
 const formOpen = ref(false);
 const editingBook = ref(null);
 const viewBook = ref(null);
 const deleteTarget = ref(null);
+const repairTarget = ref(null);
 const formError = ref('');
+const deleteError = ref('');
+const repairError = ref('');
+const coverPreview = ref(null);
+const coverFileInput = ref(null);
 
 const form = reactive({
     isbn: '',
     title: '',
     author: '',
-    category: 'Computer Science',
-    publisher: '',
-    publishedYear: 2024,
-    edition: '1st',
-    language: 'English',
+    category_id: '',
     description: '',
-    totalCopies: 1,
-    shelfLocation: '',
-    status: 'Available',
-    coverImage: null,
-});
-
-const summary = computed(() => {
-    const totalCopies = state.books.reduce((s, b) => s + b.totalCopies, 0);
-    const availableCopies = state.books.reduce((s, b) => s + b.availableCopies, 0);
-    return {
-        titles: state.books.length,
-        totalCopies,
-        availableCopies,
-        borrowedCopies: totalCopies - availableCopies,
-        unavailable: state.books.filter((b) => b.availableCopies === 0).length,
-    };
+    publication_year: '',
+    total_copies: 1,
+    replacement_cost: 0,
+    cover_image: null,
 });
 
 const filteredBooks = computed(() => {
-    const q = search.value.trim().toLowerCase();
-    return state.books
-        .filter((b) => {
-            const matchQ = !q || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q) || b.isbn.toLowerCase().includes(q);
-            const matchCat = categoryFilter.value === 'All' || b.category === categoryFilter.value;
-            const matchAvail =
-                availabilityFilter.value === 'All' ||
-                (availabilityFilter.value === 'Available' && b.availableCopies > 0) ||
-                (availabilityFilter.value === 'Unavailable' && b.availableCopies === 0);
-            return matchQ && matchCat && matchAvail;
+    const query = search.value.trim().toLowerCase();
+
+    return props.books
+        .filter((book) => {
+            const matchesQuery = !query
+                || book.title.toLowerCase().includes(query)
+                || book.author.toLowerCase().includes(query)
+                || (book.isbn || '').toLowerCase().includes(query);
+            const matchesCategory = categoryFilter.value === 'All'
+                || String(book.categoryId) === String(categoryFilter.value);
+            const matchesAvailability = availabilityFilter.value === 'All'
+                || (availabilityFilter.value === 'Available' && book.availableCopies > 0)
+                || (availabilityFilter.value === 'Unavailable' && book.availableCopies === 0);
+
+            return matchesQuery && matchesCategory && matchesAvailability;
         })
-        .sort((a, b) => (sortBy.value === 'author' ? a.author.localeCompare(b.author) : a.title.localeCompare(b.title)));
+        .sort((first, second) =>
+            sortBy.value === 'author'
+                ? first.author.localeCompare(second.author)
+                : first.title.localeCompare(second.title)
+        );
 });
 
 const totalPages = computed(() => Math.max(1, Math.ceil(filteredBooks.value.length / perPage)));
@@ -77,76 +95,181 @@ const paginatedBooks = computed(() => {
     return filteredBooks.value.slice(start, start + perPage);
 });
 
-const openAdd = () => {
-    editingBook.value = null;
-    formError.value = '';
+watch([search, categoryFilter, availabilityFilter, sortBy], () => {
+    pageNum.value = 1;
+});
+
+watch(viewMode, (mode) => {
+    if (typeof window !== 'undefined') {
+        window.localStorage.setItem(viewModeKey, mode);
+    }
+});
+
+const resetForm = () => {
     Object.assign(form, {
         isbn: '',
         title: '',
         author: '',
-        category: state.categories[0] || 'Computer Science',
-        publisher: '',
-        publishedYear: 2024,
-        edition: '1st',
-        language: 'English',
+        category_id: props.categories[0]?.id ?? '',
         description: '',
-        totalCopies: 1,
-        shelfLocation: '',
-        status: 'Available',
-        coverImage: null,
+        publication_year: '',
+        total_copies: 1,
+        replacement_cost: 0,
+        cover_image: null,
     });
+};
+
+const closeForm = () => {
+    if (coverPreview.value?.startsWith('blob:')) {
+        URL.revokeObjectURL(coverPreview.value);
+    }
+
+    if (coverFileInput.value) {
+        coverFileInput.value.value = '';
+    }
+
+    coverPreview.value = null;
+    formOpen.value = false;
+};
+
+const openAdd = () => {
+    editingBook.value = null;
+    formError.value = '';
+    closeForm();
+    resetForm();
     formOpen.value = true;
 };
 
 const openEdit = (book) => {
+    closeForm();
     editingBook.value = book;
     formError.value = '';
-    Object.assign(form, { ...book });
+    Object.assign(form, {
+        isbn: book.isbn || '',
+        title: book.title,
+        author: book.author,
+        category_id: book.categoryId,
+        description: book.description || '',
+        publication_year: book.publicationYear || '',
+        total_copies: book.totalCopies,
+        replacement_cost: book.replacementCost,
+        cover_image: null,
+    });
+    coverPreview.value = book.coverImageUrl;
     formOpen.value = true;
 };
 
-const handleCoverUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    form.coverImage = URL.createObjectURL(file);
+const handleCoverUpload = (event) => {
+    const file = event.target.files?.[0] || null;
+
+    if (coverPreview.value?.startsWith('blob:')) {
+        URL.revokeObjectURL(coverPreview.value);
+    }
+
+    form.cover_image = file;
+    coverPreview.value = file
+        ? URL.createObjectURL(file)
+        : (editingBook.value?.coverImageUrl || null);
+};
+
+const clearCoverUpload = () => {
+    if (coverPreview.value?.startsWith('blob:')) {
+        URL.revokeObjectURL(coverPreview.value);
+    }
+
+    if (coverFileInput.value) {
+        coverFileInput.value.value = '';
+    }
+
+    form.cover_image = null;
+    coverPreview.value = editingBook.value?.coverImageUrl || null;
+};
+
+const handleSaveError = (errors) => {
+    formError.value = Object.values(errors)[0] || 'Unable to save this book.';
 };
 
 const saveBook = () => {
-    if (!form.isbn.trim() || !form.title.trim() || !form.author.trim()) {
-        formError.value = 'ISBN, Book Title, and Author are required.';
-        return;
-    }
-    if (Number(form.totalCopies) < 0) {
-        formError.value = 'Total quantity cannot be negative.';
-        return;
-    }
-    const duplicateIsbn = state.books.some(
-        (b) => b.isbn.toLowerCase() === form.isbn.trim().toLowerCase() && b.id !== editingBook.value?.id
-    );
-    if (duplicateIsbn) {
-        formError.value = 'ISBN must be unique.';
-        return;
-    }
+    formError.value = '';
+    const data = {
+        ...form,
+        category_id: Number(form.category_id),
+        isbn: form.isbn.trim() || null,
+        description: form.description.trim() || null,
+        publication_year: form.publication_year === '' ? null : Number(form.publication_year),
+        total_copies: Number(form.total_copies),
+        replacement_cost: Number(form.replacement_cost),
+    };
+    const options = {
+        onSuccess: () => {
+            closeForm();
+        },
+        onError: handleSaveError,
+    };
+
     if (editingBook.value) {
-        updateBook(editingBook.value.id, { ...form });
+        router.post(`/admin_dashboard/books/${editingBook.value.id}`, { ...data, _method: 'put' }, options);
     } else {
-        addBook({ ...form });
+        router.post('/admin_dashboard/books', data, options);
     }
-    formOpen.value = false;
+};
+
+const confirmDelete = () => {
+    if (!deleteTarget.value) return;
+
+    router.delete(`/admin_dashboard/books/${deleteTarget.value.id}`, {
+        onSuccess: () => {
+            deleteTarget.value = null;
+            deleteError.value = '';
+        },
+        onError: (errors) => {
+            deleteError.value = errors.book || 'Unable to delete this book.';
+        },
+    });
+};
+
+const confirmRepair = () => {
+    if (!repairTarget.value) return;
+
+    router.post(`/admin_dashboard/books/${repairTarget.value.id}/restore-damaged`, {}, {
+        preserveScroll: true,
+        onSuccess: () => {
+            repairTarget.value = null;
+            repairError.value = '';
+        },
+        onError: (errors) => {
+            repairError.value = errors.book || 'Unable to restore this copy.';
+        },
+    });
 };
 </script>
 
 <template>
     <Head title="Book Management" />
 
-    <AdminLayout title="Books" :prototype-mode="prototypeMode">
+    <AdminLayout title="Books" :prototype-mode="props.prototypeMode">
         <div class="space-y-6">
+            <div
+                v-if="page.props.flash?.status"
+                role="status"
+                class="rounded-xl border border-[#40916C]/30 bg-white px-4 py-3 text-sm font-medium text-[#1B4332]"
+            >
+                {{ page.props.flash.status }}
+            </div>
+            <div
+                v-if="deleteError || repairError || page.props.errors?.book"
+                role="alert"
+                class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+                {{ deleteError || repairError || page.props.errors?.book }}
+            </div>
+
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                <SummaryCard label="Total Titles" :value="summary.titles"><template #icon><BookOpen class="h-4 w-4" /></template></SummaryCard>
-                <SummaryCard label="Total Copies" :value="summary.totalCopies"><template #icon><BookCopy class="h-4 w-4" /></template></SummaryCard>
-                <SummaryCard label="Available Copies" :value="summary.availableCopies"><template #icon><BookCheck class="h-4 w-4" /></template></SummaryCard>
-                <SummaryCard label="Borrowed Copies" :value="summary.borrowedCopies"><template #icon><BookCopy class="h-4 w-4" /></template></SummaryCard>
-                <SummaryCard label="Unavailable Books" :value="summary.unavailable" :tone="summary.unavailable > 0 ? 'warning' : 'default'"><template #icon><BookOpen class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Total Titles" :value="props.summary.titles"><template #icon><BookOpen class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Total Copies" :value="props.summary.totalCopies"><template #icon><BookCopy class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Available Copies" :value="props.summary.availableCopies"><template #icon><BookCheck class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Borrowed Copies" :value="props.summary.borrowedCopies"><template #icon><BookCopy class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Unavailable Books" :value="props.summary.unavailable" :tone="props.summary.unavailable > 0 ? 'warning' : 'default'"><template #icon><BookOpen class="h-4 w-4" /></template></SummaryCard>
             </div>
 
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
@@ -156,8 +279,8 @@ const saveBook = () => {
                         <input v-model="search" type="text" placeholder="Search title, author, ISBN..." class="w-full rounded-xl border border-stone-200 pl-9 pr-3 py-2 text-sm focus:border-[#40916C] focus:outline-none" />
                     </div>
                     <select v-model="categoryFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
-                        <option value="All">All Categories</option>
-                        <option v-for="c in state.categories" :key="c" :value="c">{{ c }}</option>
+                            <option value="All">All Categories</option>
+                            <option v-for="category in props.categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                     </select>
                     <select v-model="availabilityFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
                         <option value="All">All Status</option>
@@ -174,10 +297,13 @@ const saveBook = () => {
                     </button>
                 </div>
 
-                <button type="button" @click="openAdd" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C]">
+                <button type="button" @click="openAdd" :disabled="props.categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50">
                     <Plus class="h-4 w-4" /> Add Book
                 </button>
             </div>
+            <p v-if="props.categories.length === 0" class="text-sm text-amber-800">
+                Add a category before adding books.
+            </p>
 
             <EmptyState v-if="paginatedBooks.length === 0" title="No books found" />
 
@@ -190,6 +316,7 @@ const saveBook = () => {
                             <th class="px-4 py-3">Title & Author</th>
                             <th class="px-4 py-3">Category</th>
                             <th class="px-4 py-3">Qty (Avail/Total)</th>
+                            <th class="px-4 py-3">Damaged / Destroyed</th>
                             <th class="px-4 py-3">Status</th>
                             <th class="px-4 py-3 text-right">Actions</th>
                         </tr>
@@ -204,30 +331,115 @@ const saveBook = () => {
                             </td>
                             <td class="px-4 py-3 text-xs">{{ book.category }}</td>
                             <td class="px-4 py-3 text-xs font-semibold">{{ book.availableCopies }} / {{ book.totalCopies }}</td>
+                            <td class="px-4 py-3 text-xs">{{ book.damagedCopies }} / {{ book.destroyedCopies }}</td>
                             <td class="px-4 py-3"><StatusBadge :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" /></td>
-                            <td class="px-4 py-3 text-right space-x-1.5">
-                                <button type="button" @click="viewBook = book" class="rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold">View</button>
-                                <button type="button" @click="openEdit(book)" class="rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold text-[#1B4332]">Edit</button>
-                                <button type="button" @click="deleteTarget = book" class="rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">Delete</button>
+                            <td class="px-4 py-3">
+                                <div class="flex items-center justify-end gap-1">
+                                    <button
+                                        type="button"
+                                        :aria-label="`View ${book.title}`"
+                                        :title="`View ${book.title}`"
+                                        @click="viewBook = book"
+                                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 text-gray-600 transition hover:border-[#40916C] hover:bg-[#F8F5EE] hover:text-[#1B4332] focus:outline-none focus:ring-2 focus:ring-[#40916C]/40"
+                                    >
+                                        <Eye class="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        :aria-label="`Edit ${book.title}`"
+                                        :title="`Edit ${book.title}`"
+                                        @click="openEdit(book)"
+                                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 text-[#1B4332] transition hover:border-[#40916C] hover:bg-[#F8F5EE] focus:outline-none focus:ring-2 focus:ring-[#40916C]/40"
+                                    >
+                                        <Pencil class="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        v-if="book.damagedCopies > 0"
+                                        type="button"
+                                        :aria-label="`Restore a damaged copy of ${book.title}`"
+                                        :title="`Restore a damaged copy (${book.damagedCopies} available)`"
+                                        @click="repairTarget = book; repairError = ''"
+                                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#40916C]/30 bg-[#D8F3DC]/50 text-[#1B4332] transition hover:bg-[#D8F3DC]"
+                                    >
+                                        <RefreshCw class="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        :aria-label="`Delete ${book.title}`"
+                                        :title="`Delete ${book.title}`"
+                                        @click="deleteTarget = book; deleteError = ''"
+                                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-100 bg-red-50 text-red-700 transition hover:border-red-200 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-300"
+                                    >
+                                        <Trash2 class="h-4 w-4" />
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
 
-            <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div v-for="book in paginatedBooks" :key="book.id" class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-xs space-y-3">
-                    <div class="flex items-start justify-between gap-2">
-                        <div>
-                            <h3 class="font-serif text-base font-semibold">{{ book.title }}</h3>
-                            <p class="text-xs text-gray-500">{{ book.author }}</p>
-                        </div>
-                        <StatusBadge :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" />
+            <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <div v-for="book in paginatedBooks" :key="book.id" class="flex gap-4 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs transition hover:shadow-md">
+                    <div class="flex aspect-[3/4] w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#F8F5EE] sm:w-24">
+                        <img
+                            v-if="book.coverImageUrl"
+                            :src="book.coverImageUrl"
+                            :alt="`${book.title} cover`"
+                            class="h-full w-full object-cover"
+                        />
+                        <BookOpen v-else class="h-8 w-8 text-[#40916C]" />
                     </div>
-                    <p class="text-xs text-gray-600">ISBN: {{ book.isbn }} &middot; {{ book.availableCopies }}/{{ book.totalCopies }} available</p>
-                    <div class="flex gap-2 pt-2 border-t border-stone-100">
-                        <button type="button" @click="openEdit(book)" class="flex-1 rounded-lg border border-stone-200 py-1.5 text-xs font-semibold">Edit</button>
-                        <button type="button" @click="deleteTarget = book" class="flex-1 rounded-lg bg-red-50 py-1.5 text-xs font-semibold text-red-700">Delete</button>
+                    <div class="flex min-w-0 flex-1 flex-col">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0">
+                                <h3 class="line-clamp-2 font-serif text-base font-semibold text-[#1B4332]">{{ book.title }}</h3>
+                                <p class="mt-1 truncate text-xs text-gray-500">{{ book.author }}</p>
+                            </div>
+                            <StatusBadge class="shrink-0" :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" />
+                        </div>
+                        <p class="mt-3 text-xs text-gray-600">ISBN: {{ book.isbn || 'Not provided' }}</p>
+                        <p class="mt-1 text-xs font-medium text-[#1B4332]">{{ book.availableCopies }}/{{ book.totalCopies }} copies available</p>
+                        <p class="mt-1 text-xs text-gray-500">Damaged {{ book.damagedCopies }} · Destroyed {{ book.destroyedCopies }}</p>
+                        <div class="mt-auto flex justify-end gap-1 border-t border-stone-100 pt-3">
+                            <button
+                                type="button"
+                                :aria-label="`View ${book.title}`"
+                                :title="`View ${book.title}`"
+                                @click="viewBook = book"
+                                class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 text-gray-600 hover:bg-[#F8F5EE] hover:text-[#1B4332]"
+                            >
+                                <Eye class="h-4 w-4" />
+                            </button>
+                            <button
+                                type="button"
+                                :aria-label="`Edit ${book.title}`"
+                                :title="`Edit ${book.title}`"
+                                @click="openEdit(book)"
+                                class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 text-[#1B4332] hover:bg-[#F8F5EE]"
+                            >
+                                <Pencil class="h-4 w-4" />
+                            </button>
+                            <button
+                                v-if="book.damagedCopies > 0"
+                                type="button"
+                                :aria-label="`Restore a damaged copy of ${book.title}`"
+                                :title="`Restore a damaged copy (${book.damagedCopies} available)`"
+                                @click="repairTarget = book; repairError = ''"
+                                class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#40916C]/30 bg-[#D8F3DC]/50 text-[#1B4332] hover:bg-[#D8F3DC]"
+                            >
+                                <RefreshCw class="h-4 w-4" />
+                            </button>
+                            <button
+                                type="button"
+                                :aria-label="`Delete ${book.title}`"
+                                :title="`Delete ${book.title}`"
+                                @click="deleteTarget = book; deleteError = ''"
+                                class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-100 bg-red-50 text-red-700 hover:bg-red-100"
+                            >
+                                <Trash2 class="h-4 w-4" />
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -236,51 +448,161 @@ const saveBook = () => {
         </div>
 
         <!-- Add/Edit Book Modal -->
-        <div v-if="formOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 overflow-y-auto">
-            <div class="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl my-8">
+        <div v-if="formOpen" class="fixed inset-0 z-50 overflow-y-auto bg-black/40 p-4">
+            <form class="mx-auto my-8 w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl sm:p-6" @submit.prevent="saveBook">
                 <div class="flex items-center justify-between mb-4">
                     <h3 class="font-serif text-lg font-semibold">{{ editingBook ? 'Edit Book' : 'Add New Book' }}</h3>
-                    <button type="button" @click="formOpen = false"><X class="h-4 w-4 text-gray-400" /></button>
+                    <button type="button" aria-label="Close book form" @click="closeForm"><X class="h-4 w-4 text-gray-400" /></button>
                 </div>
                 <p v-if="formError" class="mb-3 text-xs font-medium text-red-600">{{ formError }}</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div><label class="block font-medium mb-1">ISBN *</label><input v-model="form.isbn" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Book Title *</label><input v-model="form.title" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Author *</label><input v-model="form.author" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
                     <div>
-                        <label class="block font-medium mb-1">Category</label>
-                        <select v-model="form.category" class="w-full rounded-xl border border-stone-200 px-3 py-2">
-                            <option v-for="c in state.categories" :key="c" :value="c">{{ c }}</option>
+                        <label for="book-isbn" class="mb-1 block font-medium">ISBN</label>
+                        <input id="book-isbn" v-model="form.isbn" maxlength="20" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                    </div>
+                    <div>
+                        <label for="book-title" class="mb-1 block font-medium">Book Title *</label>
+                        <input id="book-title" v-model="form.title" required maxlength="255" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                    </div>
+                    <div>
+                        <label for="book-author" class="mb-1 block font-medium">Author *</label>
+                        <input id="book-author" v-model="form.author" required maxlength="255" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                    </div>
+                    <div>
+                        <label for="book-category" class="mb-1 block font-medium">Category *</label>
+                        <select id="book-category" v-model="form.category_id" required class="w-full rounded-xl border border-stone-200 px-3 py-2">
+                            <option v-for="category in props.categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                         </select>
                     </div>
-                    <div><label class="block font-medium mb-1">Publisher</label><input v-model="form.publisher" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Publication Year</label><input v-model.number="form.publishedYear" type="number" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Edition</label><input v-model="form.edition" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Language</label><input v-model="form.language" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Total Quantity</label><input v-model.number="form.totalCopies" type="number" min="0" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block font-medium mb-1">Shelf Location</label><input v-model="form.shelfLocation" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div class="sm:col-span-2">
-                        <label class="block font-medium mb-1">Book Cover (Local Preview)</label>
-                        <input type="file" accept="image/*" @change="handleCoverUpload" class="text-xs" />
-                        <img v-if="form.coverImage" :src="form.coverImage" alt="Cover preview" class="mt-2 h-20 rounded-lg object-cover" />
+                    <div>
+                        <label for="publication-year" class="mb-1 block font-medium">Publication Year</label>
+                        <input id="publication-year" v-model="form.publication_year" type="number" min="1901" max="2155" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
                     </div>
-                    <div class="sm:col-span-2"><label class="block font-medium mb-1">Description</label><textarea v-model="form.description" rows="2" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
+                    <div>
+                        <label for="total-copies" class="mb-1 block font-medium">Total Copies *</label>
+                        <input id="total-copies" v-model="form.total_copies" type="number" :min="editingBook ? 0 : 1" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                    </div>
+                    <div>
+                        <label for="replacement-cost" class="mb-1 block font-medium">Replacement Cost (PHP) *</label>
+                        <input id="replacement-cost" v-model="form.replacement_cost" type="number" min="0" max="99999999.99" step="0.01" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label for="cover-image" class="mb-1 block font-medium">Upload Cover Image</label>
+                        <input
+                            ref="coverFileInput"
+                            id="cover-image"
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            @change="handleCoverUpload"
+                            class="block w-full rounded-xl border border-stone-200 px-3 py-2 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-[#D8F3DC] file:px-3 file:py-1.5 file:font-semibold file:text-[#1B4332]"
+                        />
+                        <p class="mt-1 text-[11px] text-gray-500">JPG, PNG, or WebP. Maximum file size: 5 MB.</p>
+                        <div v-if="coverPreview" class="mt-3 flex items-start gap-3">
+                            <img :src="coverPreview" alt="Book cover preview" class="h-28 w-20 rounded-lg border border-stone-200 object-cover shadow-sm" />
+                            <button
+                                v-if="form.cover_image"
+                                type="button"
+                                @click="clearCoverUpload"
+                                class="rounded-lg border border-stone-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-stone-50"
+                            >
+                                Remove selected image
+                            </button>
+                        </div>
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label for="book-description" class="mb-1 block font-medium">Description</label>
+                        <textarea id="book-description" v-model="form.description" rows="3" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                    </div>
                 </div>
                 <div class="mt-5 flex justify-end gap-2">
-                    <button type="button" @click="formOpen = false" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold">Cancel</button>
-                    <button type="button" @click="saveBook" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white">Save Book</button>
+                    <button type="button" @click="closeForm" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold">Cancel</button>
+                    <button type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C]">Save Book</button>
                 </div>
-            </div>
+            </form>
         </div>
 
-        <ConfirmModal
-            :open="!!viewBook"
-            :title="viewBook?.title || ''"
-            :message="`Author: ${viewBook?.author} | ISBN: ${viewBook?.isbn} | Shelf: ${viewBook?.shelfLocation || 'N/A'} | ${viewBook?.description || ''}`"
-            confirm-label="Close"
-            @close="viewBook = null"
-            @confirm="viewBook = null"
-        />
+        <div
+            v-if="viewBook"
+            class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[2px]"
+            @click.self="viewBook = null"
+        >
+            <section class="my-auto w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+                <header class="flex items-start justify-between gap-4 border-b border-stone-100 px-5 py-4 sm:px-7">
+                    <div class="min-w-0">
+                        <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">Book Details</p>
+                        <h2 class="mt-1 truncate font-serif text-xl font-semibold text-[#1B4332] sm:text-2xl">{{ viewBook.title }}</h2>
+                        <p class="mt-1 text-sm text-gray-600">{{ viewBook.author }}</p>
+                    </div>
+                    <button
+                        type="button"
+                        aria-label="Close book details"
+                        @click="viewBook = null"
+                        class="rounded-lg p-2 text-gray-400 transition hover:bg-stone-100 hover:text-gray-700"
+                    >
+                        <X class="h-5 w-5" />
+                    </button>
+                </header>
+
+                <div class="grid gap-6 p-5 sm:grid-cols-[200px_minmax(0,1fr)] sm:p-7">
+                    <div class="mx-auto flex aspect-[3/4] w-40 items-center justify-center overflow-hidden rounded-xl bg-[#F8F5EE] sm:mx-0 sm:w-full">
+                        <img
+                            v-if="viewBook.coverImageUrl"
+                            :src="viewBook.coverImageUrl"
+                            :alt="`${viewBook.title} cover`"
+                            class="h-full w-full object-cover"
+                        />
+                        <BookOpen v-else class="h-12 w-12 text-[#40916C]" />
+                    </div>
+
+                    <div class="min-w-0 space-y-5">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="rounded-full bg-[#D8F3DC] px-3 py-1 text-xs font-semibold text-[#1B4332]">{{ viewBook.category }}</span>
+                            <StatusBadge :status="viewBook.availableCopies > 0 ? 'Available' : 'Unavailable'" />
+                        </div>
+
+                        <dl class="grid grid-cols-2 gap-3">
+                            <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">ISBN</dt>
+                                <dd class="mt-1 break-all text-sm font-medium text-[#1F2937]">{{ viewBook.isbn || 'Not provided' }}</dd>
+                            </div>
+                            <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Published</dt>
+                                <dd class="mt-1 text-sm font-medium text-[#1F2937]">{{ viewBook.publicationYear || 'Not provided' }}</dd>
+                            </div>
+                            <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Available Copies</dt>
+                                <dd class="mt-1 text-sm font-medium text-[#1F2937]">{{ viewBook.availableCopies }} of {{ viewBook.totalCopies }}</dd>
+                            </div>
+                            <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Damaged / Destroyed</dt>
+                                <dd class="mt-1 text-sm font-medium text-[#1F2937]">{{ viewBook.damagedCopies }} / {{ viewBook.destroyedCopies }}</dd>
+                            </div>
+                            <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Replacement Cost</dt>
+                                <dd class="mt-1 text-sm font-medium text-[#1F2937]">₱{{ Number(viewBook.replacementCost).toFixed(2) }}</dd>
+                            </div>
+                            <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Book ID</dt>
+                                <dd class="mt-1 text-sm font-medium text-[#1F2937]">#{{ viewBook.id }}</dd>
+                            </div>
+                        </dl>
+
+                        <div>
+                            <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Description</h3>
+                            <p class="mt-2 whitespace-pre-line text-sm leading-relaxed text-gray-700">
+                                {{ viewBook.description || 'No description has been added for this book.' }}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <footer class="flex justify-end border-t border-stone-100 px-5 py-4 sm:px-7">
+                    <button type="button" @click="viewBook = null" class="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#40916C]">
+                        Close
+                    </button>
+                </footer>
+            </section>
+        </div>
 
         <ConfirmModal
             :open="!!deleteTarget"
@@ -289,7 +611,15 @@ const saveBook = () => {
             confirm-label="Delete"
             danger
             @close="deleteTarget = null"
-            @confirm="deleteBook(deleteTarget.id); deleteTarget = null"
+            @confirm="confirmDelete"
+        />
+        <ConfirmModal
+            :open="!!repairTarget"
+            title="Restore Repaired Copy"
+            :message="`Restore one repaired copy of '${repairTarget?.title}' to available inventory?`"
+            confirm-label="Restore Copy"
+            @close="repairTarget = null"
+            @confirm="confirmRepair"
         />
     </AdminLayout>
 </template>

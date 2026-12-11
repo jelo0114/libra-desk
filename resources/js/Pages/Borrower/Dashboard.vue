@@ -21,7 +21,7 @@ const logout = () => {
     <div class="min-h-screen bg-[#F8F5EE] text-[#1F2937]">
         <!-- Top Bar -->
         <header class="border-b border-stone-200/80 bg-white/90 backdrop-blur-sm">
-            <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+            <div class="flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
                 <LibraLogo variant="dark" compact />
 
                 <div class="flex items-center gap-4">
@@ -43,7 +43,7 @@ const logout = () => {
         </header>
 
         <!-- Main Content -->
-        <main class="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+        <main class="max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
             <div class="rounded-2xl border border-stone-200/80 bg-white p-6 sm:p-8 shadow-sm">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-stone-100 pb-6">
                     <div>

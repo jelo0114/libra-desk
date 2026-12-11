@@ -14,7 +14,6 @@ import {
     LogOut,
     Menu,
     Receipt,
-    RotateCcw,
     Undo2,
     User,
     X,
@@ -32,10 +31,12 @@ const props = defineProps({
 });
 
 const page = usePage();
-const { state, toasts, unreadNotificationsCount, resetPrototypeData } = useBorrowerPrototype();
+const { state, toasts, unreadNotificationsCount } = useBorrowerPrototype();
 
 const sidebarOpen = ref(false);
 const profileDropdownOpen = ref(false);
+const notificationCount = computed(() => props.prototypeMode ? unreadNotificationsCount.value : 0);
+const visibleToasts = computed(() => props.prototypeMode ? toasts : []);
 
 const basePrefix = computed(() =>
     props.prototypeMode || page.url.startsWith('/prototype/borrower_dashboard')
@@ -68,7 +69,7 @@ const navGroups = computed(() => [
                 name: 'Notifications',
                 href: `${basePrefix.value}/notifications`,
                 icon: Bell,
-                badge: unreadNotificationsCount.value,
+                badge: notificationCount.value,
             },
             { name: 'Profile', href: `${basePrefix.value}/profile`, icon: User },
         ],
@@ -106,7 +107,7 @@ const logout = () => {
 </script>
 
 <template>
-    <div class="min-h-screen bg-[#F8F5EE] text-[#1F2937] flex">
+    <div class="flex h-screen overflow-hidden bg-[#F8F5EE] text-[#1F2937]">
         <!-- Mobile Sidebar Backdrop -->
         <div
             v-if="sidebarOpen"
@@ -117,7 +118,7 @@ const logout = () => {
         <!-- Collapsible Sidebar -->
         <aside
             :class="[
-                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:static lg:translate-x-0',
+                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:translate-x-0',
                 sidebarOpen ? 'translate-x-0' : '-translate-x-full',
             ]"
         >
@@ -168,14 +169,6 @@ const logout = () => {
             <div class="border-t border-white/10 p-3 space-y-1.5">
                 <button
                     type="button"
-                    @click="resetPrototypeData"
-                    class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-[#D8F3DC]/80 hover:bg-white/10 hover:text-white transition-colors"
-                >
-                    <RotateCcw class="h-4 w-4" />
-                    <span>Reset Demo Data</span>
-                </button>
-                <button
-                    type="button"
                     @click="logout"
                     class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[#D8F3DC]/90 hover:bg-white/10 hover:text-white transition-colors"
                 >
@@ -186,7 +179,7 @@ const logout = () => {
         </aside>
 
         <!-- Main Content Area -->
-        <div class="flex flex-1 flex-col min-w-0">
+        <div class="flex h-screen min-w-0 flex-1 flex-col overflow-y-auto lg:ml-64">
             <!-- Header -->
             <header class="sticky top-0 z-20 border-b border-stone-200/80 bg-white/95 backdrop-blur-sm">
                 <div class="flex items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
@@ -215,10 +208,10 @@ const logout = () => {
                         >
                             <Bell class="h-4 w-4" />
                             <span
-                                v-if="unreadNotificationsCount > 0"
+                                v-if="notificationCount > 0"
                                 class="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white"
                             >
-                                {{ unreadNotificationsCount }}
+                                {{ notificationCount }}
                             </span>
                         </Link>
 
@@ -266,7 +259,7 @@ const logout = () => {
 
             <!-- Page Body -->
             <main class="flex-1 p-4 sm:p-6 lg:p-8">
-                <div class="mx-auto max-w-6xl">
+                <div class="w-full">
                     <slot />
                 </div>
             </main>
@@ -275,7 +268,7 @@ const logout = () => {
         <!-- Toast Notifications -->
         <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
             <div
-                v-for="toast in toasts"
+                v-for="toast in visibleToasts"
                 :key="toast.id"
                 :class="[
                     'flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium shadow-lg',

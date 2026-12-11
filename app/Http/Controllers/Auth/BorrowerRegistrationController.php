@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\BorrowerRegisterRequest;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -27,13 +28,37 @@ class BorrowerRegistrationController extends Controller
     {
         $validated = $request->validated();
 
-        $borrower = new User;
-        $borrower->name = $validated['name'];
-        $borrower->username = $validated['username'];
-        $borrower->password = Hash::make($validated['access_code']);
-        // Role is strictly enforced server-side; borrowers cannot self-assign Admin.
-        $borrower->role = User::ROLE_BORROWER;
-        $borrower->save();
+        DB::transaction(function () use ($validated): void {
+            DB::table('users')->orderBy('id')->lockForUpdate()->first();
+
+            $year = now()->format('Y');
+            $prefix = "LD-{$year}-";
+            $latestBorrowerId = DB::table('users')
+                ->where('role', User::ROLE_BORROWER)
+                ->where('borrower_id', 'like', $prefix.'%')
+                ->orderByDesc('borrower_id')
+                ->value('borrower_id');
+
+            $sequence = 1;
+            if (is_string($latestBorrowerId)
+                && preg_match('/^LD-\d{4}-(\d+)$/', $latestBorrowerId, $matches) === 1) {
+                $sequence = (int) $matches[1] + 1;
+            }
+
+            do {
+                $borrowerId = $prefix.str_pad((string) $sequence, 4, '0', STR_PAD_LEFT);
+                $sequence++;
+            } while (DB::table('users')->where('borrower_id', $borrowerId)->exists());
+
+            $borrower = new User;
+            $borrower->name = $validated['name'];
+            $borrower->username = $validated['username'];
+            $borrower->password = Hash::make($validated['access_code']);
+            $borrower->role = User::ROLE_BORROWER;
+            $borrower->borrower_id = $borrowerId;
+            $borrower->status = 'Active';
+            $borrower->save();
+        }, 3);
 
         return redirect()
             ->route('borrower.login')

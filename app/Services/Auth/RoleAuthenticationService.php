@@ -64,6 +64,17 @@ class RoleAuthenticationService
             ]);
         }
 
+        if ($user->isBorrower() && $user->status !== 'Active') {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            RateLimiter::clear($throttleKey);
+
+            throw ValidationException::withMessages([
+                'username' => 'This borrower account is inactive. Please contact an administrator.',
+            ]);
+        }
+
         RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
 

@@ -29,11 +29,9 @@ const emit = defineEmits(['close', 'borrow']);
         <div class="w-full max-w-lg rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
             <div class="flex items-start justify-between gap-4">
                 <div class="flex items-center gap-3">
-                    <div
-                        class="flex h-12 w-10 shrink-0 items-center justify-center rounded-lg text-white shadow-xs"
-                        :style="{ backgroundColor: book.coverColor || '#1B4332' }"
-                    >
-                        <BookOpen class="h-5 w-5" />
+                    <div class="flex h-12 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#F8F5EE] text-[#1B4332] shadow-xs">
+                        <img v-if="book.coverImageUrl" :src="book.coverImageUrl" :alt="`${book.title} cover`" class="h-full w-full object-cover" />
+                        <BookOpen v-else class="h-5 w-5" />
                     </div>
                     <div>
                         <h3 class="font-serif text-lg font-semibold text-[#1F2937]">
@@ -65,7 +63,7 @@ const emit = defineEmits(['close', 'borrow']);
                     </div>
                     <div>
                         <span class="text-gray-500">Published</span>
-                        <p class="font-semibold text-[#1F2937]">{{ book.publishedYear }}</p>
+                        <p class="font-semibold text-[#1F2937]">{{ book.publicationYear || '—' }}</p>
                     </div>
                     <div>
                         <span class="text-gray-500">Availability</span>

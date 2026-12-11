@@ -6,6 +6,7 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
@@ -46,5 +47,35 @@ class User extends Authenticatable
     public function isBorrower(): bool
     {
         return $this->role === self::ROLE_BORROWER;
+    }
+
+    public function borrowingRequests(): HasMany
+    {
+        return $this->hasMany(BorrowingRequest::class, 'borrower_id');
+    }
+
+    public function reviewedBorrowingRequests(): HasMany
+    {
+        return $this->hasMany(BorrowingRequest::class, 'reviewed_by');
+    }
+
+    public function borrowings(): HasMany
+    {
+        return $this->hasMany(Borrowing::class, 'borrower_id');
+    }
+
+    public function processedReturnRequests(): HasMany
+    {
+        return $this->hasMany(ReturnRequest::class, 'processed_by');
+    }
+
+    public function fines(): HasMany
+    {
+        return $this->hasMany(Fine::class, 'borrower_id');
+    }
+
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class);
     }
 }

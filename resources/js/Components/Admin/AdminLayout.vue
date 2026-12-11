@@ -17,7 +17,6 @@ import {
     LogOut,
     Menu,
     Receipt,
-    RotateCcw,
     Settings,
     Undo2,
     User,
@@ -37,14 +36,23 @@ const props = defineProps({
 });
 
 const page = usePage();
-const {
-    state,
-    toasts,
-    adminUnreadCount,
-    pendingRequestsCount,
-    pendingReturnsCount,
-    resetPrototypeData,
-} = useAdminPrototype();
+const adminPrototype = useAdminPrototype();
+const { state } = adminPrototype;
+const isPrototypePage = computed(
+    () => props.prototypeMode || page.url.startsWith('/prototype/admin_dashboard')
+);
+const toasts = computed(() => isPrototypePage.value ? adminPrototype.toasts.value : []);
+const adminUnreadCount = computed(() =>
+    isPrototypePage.value ? adminPrototype.adminUnreadCount.value : 0
+);
+const pendingRequestsCount = computed(() =>
+    page.props.summary?.pendingBorrowingRequests
+        ?? (isPrototypePage.value ? adminPrototype.pendingRequestsCount.value : 0)
+);
+const pendingReturnsCount = computed(() =>
+    page.props.summary?.pendingReturnRequests
+        ?? (isPrototypePage.value ? adminPrototype.pendingReturnsCount.value : 0)
+);
 
 const sidebarOpen = ref(false);
 const profileDropdownOpen = ref(false);
@@ -126,7 +134,8 @@ const isActive = (item) => {
 };
 
 const displayName = computed(
-    () => page.props.auth?.user?.name || state.adminProfile.name
+    () => page.props.auth?.user?.name
+        || (isPrototypePage.value ? state.adminProfile.name : 'Administrator')
 );
 
 const initials = computed(() =>
@@ -148,7 +157,7 @@ const logout = () => {
 </script>
 
 <template>
-    <div class="min-h-screen bg-[#F8F5EE] text-[#1F2937] flex">
+    <div class="flex h-screen overflow-hidden bg-[#F8F5EE] text-[#1F2937]">
         <div
             v-if="sidebarOpen"
             class="fixed inset-0 z-30 bg-black/35 lg:hidden"
@@ -158,7 +167,7 @@ const logout = () => {
         <!-- Collapsible Sidebar -->
         <aside
             :class="[
-                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:static lg:translate-x-0',
+                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:translate-x-0',
                 sidebarOpen ? 'translate-x-0' : '-translate-x-full',
             ]"
         >
@@ -209,14 +218,6 @@ const logout = () => {
             <div class="border-t border-white/10 p-3 space-y-1">
                 <button
                     type="button"
-                    @click="resetPrototypeData"
-                    class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-[#D8F3DC]/80 hover:bg-white/10 hover:text-white transition-colors"
-                >
-                    <RotateCcw class="h-4 w-4" />
-                    <span>Reset Demo Data</span>
-                </button>
-                <button
-                    type="button"
                     @click="logout"
                     class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[#D8F3DC]/90 hover:bg-white/10 hover:text-white transition-colors"
                 >
@@ -227,7 +228,7 @@ const logout = () => {
         </aside>
 
         <!-- Main Content Area -->
-        <div class="flex flex-1 flex-col min-w-0">
+        <div class="flex h-screen min-w-0 flex-1 flex-col overflow-y-auto lg:ml-64">
             <header class="sticky top-0 z-20 border-b border-stone-200/80 bg-white/95 backdrop-blur-sm print:hidden">
                 <div class="flex items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
                     <div class="flex items-center gap-3">
@@ -312,7 +313,7 @@ const logout = () => {
             </header>
 
             <main class="flex-1 p-4 sm:p-6 lg:p-8">
-                <div class="mx-auto max-w-7xl">
+                <div class="w-full">
                     <slot />
                 </div>
             </main>

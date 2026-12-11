@@ -29,7 +29,7 @@ const displayedNotifications = computed(() =>
     <Head title="Notifications" />
 
     <BorrowerLayout title="Notifications" :prototype-mode="prototypeMode">
-        <div class="space-y-5">
+        <div v-if="prototypeMode" class="space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
                 <div class="flex items-center gap-2">
                     <button
@@ -113,5 +113,10 @@ const displayedNotifications = computed(() =>
                 </div>
             </div>
         </div>
+        <EmptyState
+            v-else
+            title="Notifications are unavailable"
+            description="This database does not include notification storage. Request decisions and rejection reasons remain available in My Requests."
+        />
     </BorrowerLayout>
 </template>

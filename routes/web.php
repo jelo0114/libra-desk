@@ -1,6 +1,10 @@
 <?php
 
 use App\Http\Controllers\AdminDashboardController;
+use App\Http\Controllers\AdminBookController;
+use App\Http\Controllers\AdminBorrowerController;
+use App\Http\Controllers\CirculationController;
+use App\Http\Controllers\BorrowerCirculationController;
 use App\Http\Controllers\Auth\AdminAuthController;
 use App\Http\Controllers\Auth\BorrowerAuthController;
 use App\Http\Controllers\Auth\BorrowerRegistrationController;
@@ -43,30 +47,52 @@ Route::redirect('/admin/dashboard', '/admin_dashboard');
 
 Route::middleware(['auth', 'role:'.User::ROLE_BORROWER])->prefix('borrower_dashboard')->group(function (): void {
     Route::get('/', BorrowerDashboardController::class)->name('borrower.dashboard');
-    Route::get('/catalog', fn () => Inertia::render('Borrower/BookCatalog'))->name('borrower.catalog');
-    Route::get('/requests', fn () => Inertia::render('Borrower/MyRequests'))->name('borrower.requests');
-    Route::get('/borrowings', fn () => Inertia::render('Borrower/MyBorrowings'))->name('borrower.borrowings');
-    Route::get('/returns', fn () => Inertia::render('Borrower/ReturnRequests'))->name('borrower.returns');
-    Route::get('/history', fn () => Inertia::render('Borrower/BorrowingHistory'))->name('borrower.history');
-    Route::get('/fines', fn () => Inertia::render('Borrower/MyFines'))->name('borrower.fines');
+    Route::get('/catalog', [BorrowerCirculationController::class, 'catalog'])->name('borrower.catalog');
+    Route::get('/requests', [BorrowerCirculationController::class, 'requests'])->name('borrower.requests');
+    Route::post('/requests', [BorrowerCirculationController::class, 'storeRequest'])->name('borrower.requests.store');
+    Route::delete('/requests/{borrowingRequest}', [BorrowerCirculationController::class, 'cancelRequest'])->name('borrower.requests.cancel');
+    Route::get('/borrowings', [BorrowerCirculationController::class, 'borrowings'])->name('borrower.borrowings');
+    Route::post('/returns', [BorrowerCirculationController::class, 'storeReturnRequest'])->name('borrower.returns.store');
+    Route::get('/returns', [BorrowerCirculationController::class, 'returnRequests'])->name('borrower.returns');
+    Route::get('/history', [BorrowerCirculationController::class, 'history'])->name('borrower.history');
+    Route::get('/fines', [BorrowerCirculationController::class, 'fines'])->name('borrower.fines');
     Route::get('/notifications', fn () => Inertia::render('Borrower/Notifications'))->name('borrower.notifications');
     Route::get('/profile', fn () => Inertia::render('Borrower/Profile'))->name('borrower.profile');
 });
 
 Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')->group(function (): void {
     Route::get('/', AdminDashboardController::class)->name('admin.dashboard');
-    Route::get('/books', fn () => Inertia::render('Admin/Books'))->name('admin.books');
+    Route::post('/requests/{borrowingRequest}/approve', [CirculationController::class, 'approveRequest'])
+        ->name('admin.requests.approve');
+    Route::post('/requests/{borrowingRequest}/reject', [CirculationController::class, 'rejectRequest'])
+        ->name('admin.requests.reject');
+    Route::post('/requests/{borrowingRequest}/release', [CirculationController::class, 'releaseRequest'])
+        ->name('admin.requests.release');
+    Route::post('/returns/{returnRequest}/confirm', [CirculationController::class, 'confirmReturn'])
+        ->name('admin.returns.confirm');
+    Route::post('/returns/{returnRequest}/reject', [CirculationController::class, 'rejectReturn'])
+        ->name('admin.returns.reject');
+    Route::post('/fines/{fine}/payment', [CirculationController::class, 'recordPayment'])
+        ->name('admin.fines.payment');
+    Route::get('/books', [AdminBookController::class, 'index'])->name('admin.books');
+    Route::post('/books', [AdminBookController::class, 'store'])->name('admin.books.store');
+    Route::put('/books/{book}', [AdminBookController::class, 'update'])->name('admin.books.update');
+    Route::delete('/books/{book}', [AdminBookController::class, 'destroy'])->name('admin.books.destroy');
+    Route::post('/books/{book}/restore-damaged', [AdminBookController::class, 'restoreDamagedCopy'])->name('admin.books.restore-damaged');
     Route::get('/categories', fn () => Inertia::render('Admin/Categories'))->name('admin.categories');
-    Route::get('/borrowers', fn () => Inertia::render('Admin/Borrowers'))->name('admin.borrowers');
-    Route::get('/requests', fn () => Inertia::render('Admin/BorrowingRequests'))->name('admin.requests');
-    Route::get('/borrowings', fn () => Inertia::render('Admin/ActiveBorrowings'))->name('admin.borrowings');
-    Route::get('/returns', fn () => Inertia::render('Admin/ReturnRequests'))->name('admin.returns');
-    Route::get('/overdue', fn () => Inertia::render('Admin/OverdueBooks'))->name('admin.overdue');
-    Route::get('/fines', fn () => Inertia::render('Admin/Fines'))->name('admin.fines');
+    Route::get('/borrowers', [AdminBorrowerController::class, 'index'])->name('admin.borrowers');
+    Route::put('/borrowers/{user}', [AdminBorrowerController::class, 'update'])->name('admin.borrowers.update');
+    Route::patch('/borrowers/{user}/status', [AdminBorrowerController::class, 'updateStatus'])->name('admin.borrowers.status');
+    Route::get('/requests', [CirculationController::class, 'borrowingRequests'])->name('admin.requests');
+    Route::get('/borrowings', [CirculationController::class, 'activeBorrowings'])->name('admin.borrowings');
+    Route::get('/returns', [CirculationController::class, 'returnRequests'])->name('admin.returns');
+    Route::get('/overdue', [CirculationController::class, 'overdueBooks'])->name('admin.overdue');
+    Route::get('/fines', [CirculationController::class, 'fines'])->name('admin.fines');
     Route::get('/reports', fn () => Inertia::render('Admin/Reports'))->name('admin.reports');
     Route::get('/activity-logs', fn () => Inertia::render('Admin/ActivityLogs'))->name('admin.logs');
     Route::get('/notifications', fn () => Inertia::render('Admin/Notifications'))->name('admin.notifications');
-    Route::get('/settings', fn () => Inertia::render('Admin/Settings'))->name('admin.settings');
+    Route::get('/settings', [CirculationController::class, 'settings'])->name('admin.settings');
+    Route::put('/settings', [CirculationController::class, 'updateSettings'])->name('admin.settings.update');
     Route::get('/profile', fn () => Inertia::render('Admin/Profile'))->name('admin.profile');
 });
 
@@ -84,20 +110,20 @@ if (app()->environment('local')) {
         Route::get('/profile', fn () => Inertia::render('Borrower/Profile', ['prototypeMode' => true]));
     });
 
-    Route::prefix('prototype/admin_dashboard')->group(function (): void {
-        Route::get('/', fn () => Inertia::render('Admin/admin_dashboard', ['prototypeMode' => true]))->name('prototype.admin.dashboard');
-        Route::get('/books', fn () => Inertia::render('Admin/Books', ['prototypeMode' => true]));
+    Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('prototype/admin_dashboard')->group(function (): void {
+        Route::get('/', fn () => redirect()->route('admin.dashboard'))->name('prototype.admin.dashboard');
+        Route::get('/books', fn () => redirect()->route('admin.books'));
         Route::get('/categories', fn () => Inertia::render('Admin/Categories', ['prototypeMode' => true]));
-        Route::get('/borrowers', fn () => Inertia::render('Admin/Borrowers', ['prototypeMode' => true]));
-        Route::get('/requests', fn () => Inertia::render('Admin/BorrowingRequests', ['prototypeMode' => true]));
-        Route::get('/borrowings', fn () => Inertia::render('Admin/ActiveBorrowings', ['prototypeMode' => true]));
-        Route::get('/returns', fn () => Inertia::render('Admin/ReturnRequests', ['prototypeMode' => true]));
-        Route::get('/overdue', fn () => Inertia::render('Admin/OverdueBooks', ['prototypeMode' => true]));
-        Route::get('/fines', fn () => Inertia::render('Admin/Fines', ['prototypeMode' => true]));
+        Route::get('/borrowers', fn () => redirect()->route('admin.borrowers'));
+        Route::get('/requests', fn () => redirect()->route('admin.requests'));
+        Route::get('/borrowings', fn () => redirect()->route('admin.borrowings'));
+        Route::get('/returns', fn () => redirect()->route('admin.returns'));
+        Route::get('/overdue', fn () => redirect()->route('admin.overdue'));
+        Route::get('/fines', fn () => redirect()->route('admin.fines'));
         Route::get('/reports', fn () => Inertia::render('Admin/Reports', ['prototypeMode' => true]));
         Route::get('/activity-logs', fn () => Inertia::render('Admin/ActivityLogs', ['prototypeMode' => true]));
         Route::get('/notifications', fn () => Inertia::render('Admin/Notifications', ['prototypeMode' => true]));
-        Route::get('/settings', fn () => Inertia::render('Admin/Settings', ['prototypeMode' => true]));
+        Route::get('/settings', fn () => redirect()->route('admin.settings'));
         Route::get('/profile', fn () => Inertia::render('Admin/Profile', ['prototypeMode' => true]));
     });
 }

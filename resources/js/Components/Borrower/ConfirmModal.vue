@@ -22,6 +22,10 @@ defineProps({
         type: Boolean,
         default: false,
     },
+    loading: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const emit = defineEmits(['close', 'confirm']);
@@ -31,7 +35,7 @@ const emit = defineEmits(['close', 'confirm']);
     <div
         v-if="open"
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
-        @click.self="emit('close')"
+        @click.self="!loading && emit('close')"
     >
         <div class="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
             <div class="flex items-start justify-between gap-4">
@@ -40,6 +44,7 @@ const emit = defineEmits(['close', 'confirm']);
                 </h3>
                 <button
                     type="button"
+                    :disabled="loading"
                     @click="emit('close')"
                     class="rounded-lg p-1 text-gray-400 hover:bg-stone-100 hover:text-gray-600"
                 >
@@ -54,22 +59,24 @@ const emit = defineEmits(['close', 'confirm']);
             <div class="mt-6 flex items-center justify-end gap-2.5">
                 <button
                     type="button"
+                    :disabled="loading"
                     @click="emit('close')"
-                    class="rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-semibold text-[#1F2937] hover:bg-stone-50"
+                    class="rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-semibold text-[#1F2937] hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     Cancel
                 </button>
                 <button
                     type="button"
+                    :disabled="loading"
                     @click="emit('confirm')"
                     :class="[
-                        'rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-xs transition',
+                        'rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-50',
                         danger
                             ? 'bg-red-600 hover:bg-red-700'
                             : 'bg-[#1B4332] hover:bg-[#40916C]',
                     ]"
                 >
-                    {{ confirmLabel }}
+                    {{ loading ? 'Processing...' : confirmLabel }}
                 </button>
             </div>
         </div>

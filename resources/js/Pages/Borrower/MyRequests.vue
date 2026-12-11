@@ -1,93 +1,90 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
-import { useBorrowerPrototype } from '@/Stores/borrowerPrototypeStore';
+import { useInertiaPolling } from '@/Composables/useInertiaPolling';
 import { Search } from 'lucide-vue-next';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
-
-const { state, cancelBorrowRequest } = useBorrowerPrototype();
+const props = defineProps({ requests: { type: Array, default: () => [] } });
+const page = usePage();
 const search = ref('');
 const statusFilter = ref('All');
 const detailItem = ref(null);
 const cancelTarget = ref(null);
+const requestError = ref('');
+const isCancelling = ref(false);
 
 const filteredRequests = computed(() => {
-    const q = search.value.trim().toLowerCase();
-    return state.borrowingRequests.filter((r) => {
-        const matchesQ = !q || r.bookTitle.toLowerCase().includes(q) || r.id.toLowerCase().includes(q);
-        const matchesStatus = statusFilter.value === 'All' || r.status === statusFilter.value;
-        return matchesQ && matchesStatus;
+    const query = search.value.trim().toLowerCase();
+
+    return props.requests.filter((item) => {
+        const matchesSearch = !query
+            || item.requestId.toLowerCase().includes(query)
+            || item.bookTitle.toLowerCase().includes(query);
+        const matchesStatus = statusFilter.value === 'All' || item.status === statusFilter.value;
+
+        return matchesSearch && matchesStatus;
     });
 });
+
+const cancelRequest = () => {
+    if (!cancelTarget.value || isCancelling.value) return;
+
+    isCancelling.value = true;
+    requestError.value = '';
+    router.delete(`/borrower_dashboard/requests/${cancelTarget.value.id}`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            cancelTarget.value = null;
+        },
+        onError: (errors) => {
+            requestError.value = Object.values(errors)[0] || 'Unable to cancel this request.';
+        },
+        onFinish: () => {
+            isCancelling.value = false;
+        },
+    });
+};
+
+useInertiaPolling(['requests'], { enabled: () => !isCancelling.value });
 </script>
 
 <template>
     <Head title="My Requests" />
-
-    <BorrowerLayout title="My Requests" :prototype-mode="prototypeMode">
+    <BorrowerLayout title="My Requests">
         <div class="space-y-5">
-            <div class="flex flex-col sm:flex-row gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+            <div v-if="page.props.flash?.status" role="status" class="rounded-xl border border-[#40916C]/30 bg-white px-4 py-3 text-sm font-medium text-[#1B4332]">{{ page.props.flash.status }}</div>
+            <div v-if="requestError || page.props.errors?.request" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ requestError || page.props.errors?.request }}</div>
+
+            <div class="flex flex-col gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs sm:flex-row">
                 <div class="relative flex-1">
                     <Search class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                    <input
-                        v-model="search"
-                        type="text"
-                        placeholder="Search by Request ID or Book Title..."
-                        class="w-full rounded-xl border border-stone-200 pl-10 pr-4 py-2 text-sm focus:border-[#40916C] focus:outline-none"
-                    />
+                    <input v-model="search" type="search" placeholder="Search by Request ID or Book Title..." class="w-full rounded-xl border border-stone-200 py-2 pl-10 pr-4 text-sm" />
                 </div>
-                <select
-                    v-model="statusFilter"
-                    class="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none"
-                >
+                <select v-model="statusFilter" aria-label="Filter by request status" class="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm">
                     <option value="All">All Statuses</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Approved">Approved</option>
-                    <option value="Rejected">Rejected</option>
-                    <option value="Cancelled">Cancelled</option>
+                    <option v-for="status in ['Pending', 'Approved', 'Released', 'Rejected', 'Cancelled']" :key="status" :value="status">{{ status }}</option>
                 </select>
             </div>
 
             <EmptyState v-if="filteredRequests.length === 0" title="No borrowing requests found" />
-
             <div v-else class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white shadow-xs">
-                <table class="w-full text-left text-sm">
+                <table class="w-full min-w-[700px] text-left text-sm">
                     <thead class="border-b border-stone-100 bg-[#F8F5EE]/70 text-xs font-semibold uppercase tracking-wider text-gray-500">
-                        <tr>
-                            <th class="px-5 py-3.5">Request ID</th>
-                            <th class="px-5 py-3.5">Book Title</th>
-                            <th class="px-5 py-3.5">Request Date</th>
-                            <th class="px-5 py-3.5">Status</th>
-                            <th class="px-5 py-3.5 text-right">Action</th>
-                        </tr>
+                        <tr><th class="px-5 py-3.5">Request ID</th><th class="px-5 py-3.5">Book Title</th><th class="px-5 py-3.5">Request Date</th><th class="px-5 py-3.5">Status</th><th class="px-5 py-3.5 text-right">Action</th></tr>
                     </thead>
                     <tbody class="divide-y divide-stone-100">
-                        <tr v-for="req in filteredRequests" :key="req.id" class="hover:bg-[#F8F5EE]/40">
-                            <td class="px-5 py-3.5 font-mono text-xs font-semibold text-[#1B4332]">{{ req.id }}</td>
-                            <td class="px-5 py-3.5 font-medium text-[#1F2937]">{{ req.bookTitle }}</td>
-                            <td class="px-5 py-3.5 text-xs text-gray-500">{{ req.requestDate }}</td>
-                            <td class="px-5 py-3.5"><StatusBadge :status="req.status" /></td>
-                            <td class="px-5 py-3.5 text-right space-x-2">
-                                <button
-                                    type="button"
-                                    @click="detailItem = req"
-                                    class="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-semibold text-[#1F2937] hover:bg-stone-50"
-                                >
-                                    Details
-                                </button>
-                                <button
-                                    v-if="req.status === 'Pending'"
-                                    type="button"
-                                    @click="cancelTarget = req"
-                                    class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
-                                >
-                                    Cancel
-                                </button>
+                        <tr v-for="item in filteredRequests" :key="item.id" class="hover:bg-[#F8F5EE]/40">
+                            <td class="px-5 py-3.5 font-mono text-xs font-semibold text-[#1B4332]">{{ item.requestId }}</td>
+                            <td class="px-5 py-3.5 font-medium text-[#1F2937]">{{ item.bookTitle }}</td>
+                            <td class="px-5 py-3.5 text-xs text-gray-500">{{ item.requestDate }}</td>
+                            <td class="px-5 py-3.5"><StatusBadge :status="item.status" /></td>
+                            <td class="space-x-2 px-5 py-3.5 text-right">
+                                <button type="button" @click="detailItem = item" class="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-semibold hover:bg-stone-50">Details</button>
+                                <button v-if="['Pending', 'Approved'].includes(item.status)" type="button" @click="cancelTarget = item; requestError = ''" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100">Cancel</button>
                             </td>
                         </tr>
                     </tbody>
@@ -97,21 +94,20 @@ const filteredRequests = computed(() => {
 
         <ConfirmModal
             :open="!!detailItem"
-            :title="`Request ${detailItem?.id}`"
-            :message="`${detailItem?.bookTitle} — Status: ${detailItem?.status}. ${detailItem?.notes || ''}`"
-            confirm-label="OK"
+            :title="`Request ${detailItem?.requestId}`"
+            :message="`${detailItem?.bookTitle} — Status: ${detailItem?.status}.${detailItem?.notes ? ` Notes: ${detailItem.notes}.` : ''}${detailItem?.rejectionReason ? ` Rejection reason: ${detailItem.rejectionReason}` : ''}`"
+            confirm-label="Close"
             @close="detailItem = null"
             @confirm="detailItem = null"
         />
-
         <ConfirmModal
             :open="!!cancelTarget"
             title="Cancel Borrowing Request"
-            :message="`Are you sure you want to cancel request ${cancelTarget?.id} for '${cancelTarget?.bookTitle}'?`"
+            :message="`Cancel request ${cancelTarget?.requestId} for '${cancelTarget?.bookTitle}'?`"
             confirm-label="Cancel Request"
             danger
             @close="cancelTarget = null"
-            @confirm="cancelBorrowRequest(cancelTarget.id); cancelTarget = null"
+            @confirm="cancelRequest"
         />
     </BorrowerLayout>
 </template>

@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+#[Fillable([
+    'borrowing_id',
+    'borrower_id',
+    'amount',
+    'reason',
+    'status',
+    'paid_at',
+    'fine_type',
+    'overdue_days',
+    'paid_to',
+])]
+class Fine extends Model
+{
+    protected function casts(): array
+    {
+        return [
+            'amount' => 'decimal:2',
+            'paid_at' => 'datetime',
+            'overdue_days' => 'integer',
+        ];
+    }
+
+    public function borrowing(): BelongsTo
+    {
+        return $this->belongsTo(Borrowing::class);
+    }
+
+    public function borrower(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'borrower_id');
+    }
+}

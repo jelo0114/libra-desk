@@ -1,235 +1,173 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import BookDetailsModal from '@/Components/Borrower/BookDetailsModal.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
-import { useBorrowerPrototype } from '@/Stores/borrowerPrototypeStore';
-import { BookOpen, LayoutGrid, List, Search } from 'lucide-vue-next';
+import { useInertiaPolling } from '@/Composables/useInertiaPolling';
+import { BookOpen, Grid2X2, List, Search } from 'lucide-vue-next';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
-
-const { state, limitReached, hasActiveBookTransaction, requestToBorrow } = useBorrowerPrototype();
-
-const search = ref('');
-const category = ref('All');
-const availability = ref('All');
-const sortBy = ref('title');
-const viewMode = ref('grid');
-
-const selectedBook = ref(null);
-const confirmBorrowBook = ref(null);
-
-const filteredBooks = computed(() => {
-    const q = search.value.trim().toLowerCase();
-    return state.books
-        .filter((b) => {
-            const matchesQuery =
-                !q ||
-                b.title.toLowerCase().includes(q) ||
-                b.author.toLowerCase().includes(q) ||
-                b.isbn.toLowerCase().includes(q);
-            const matchesCategory = category.value === 'All' || b.category === category.value;
-            const matchesAvail =
-                availability.value === 'All' ||
-                (availability.value === 'Available' && b.availableCopies > 0) ||
-                (availability.value === 'Unavailable' && b.availableCopies === 0);
-            return matchesQuery && matchesCategory && matchesAvail;
-        })
-        .sort((a, b) => {
-            if (sortBy.value === 'author') return a.author.localeCompare(b.author);
-            if (sortBy.value === 'year') return b.publishedYear - a.publishedYear;
-            return a.title.localeCompare(b.title);
-        });
+const props = defineProps({
+    books: { type: Array, default: () => [] },
+    categories: { type: Array, default: () => [] },
+    settings: { type: Object, default: () => ({ borrowingLimit: 3 }) },
+    borrowingCount: { type: Number, default: 0 },
+    activeBookIds: { type: Array, default: () => [] },
+    requestedBookIds: { type: Array, default: () => [] },
 });
 
-const canBorrowBook = (book) =>
-    book && book.availableCopies > 0 && !limitReached.value && !hasActiveBookTransaction(book.id);
+const page = usePage();
+const search = ref('');
+const selectedCategory = ref('All');
+const viewMode = ref('grid');
+const selectedBook = ref(null);
+const confirmBorrowBook = ref(null);
+const requestError = ref('');
+const isRequesting = ref(false);
+
+const filteredBooks = computed(() => {
+    const query = search.value.trim().toLowerCase();
+
+    return props.books.filter((book) => {
+        const matchesSearch = !query
+            || book.title.toLowerCase().includes(query)
+            || book.author.toLowerCase().includes(query)
+            || (book.isbn || '').toLowerCase().includes(query);
+        const matchesCategory = selectedCategory.value === 'All' || book.category === selectedCategory.value;
+
+        return matchesSearch && matchesCategory;
+    });
+});
 
 const disabledReason = (book) => {
-    if (!book) return '';
-    if (book.availableCopies <= 0) return 'Unavailable';
-    if (hasActiveBookTransaction(book.id)) return 'Already requested or borrowed';
-    if (limitReached.value) return 'Borrowing limit reached (3/3)';
+    if (props.activeBookIds.includes(book.id)) return 'You already have an active borrowing for this book.';
+    if (props.requestedBookIds.includes(book.id)) return 'You already have a pending request for this book.';
+    if (props.borrowingCount >= props.settings.borrowingLimit) return `You have reached the limit of ${props.settings.borrowingLimit} active borrowings.`;
+    if (book.availableCopies < 1) return 'No copies are currently available.';
+
     return '';
 };
 
-const handleConfirmBorrow = () => {
-    if (confirmBorrowBook.value) {
-        requestToBorrow(confirmBorrowBook.value.id);
-        confirmBorrowBook.value = null;
-        selectedBook.value = null;
-    }
+const canBorrow = (book) => !disabledReason(book);
+
+const submitRequest = () => {
+    if (!confirmBorrowBook.value || isRequesting.value) return;
+
+    isRequesting.value = true;
+    requestError.value = '';
+    router.post('/borrower_dashboard/requests', { book_id: confirmBorrowBook.value.id }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            confirmBorrowBook.value = null;
+            selectedBook.value = null;
+        },
+        onError: (errors) => {
+            requestError.value = Object.values(errors)[0] || 'Unable to submit your borrowing request.';
+        },
+        onFinish: () => {
+            isRequesting.value = false;
+        },
+    });
 };
+
+useInertiaPolling(['books', 'categories', 'settings', 'borrowingCount', 'activeBookIds', 'requestedBookIds']);
 </script>
 
 <template>
     <Head title="Book Catalog" />
+    <BorrowerLayout title="Book Catalog">
+        <div class="space-y-5">
+            <div v-if="page.props.flash?.status" role="status" class="rounded-xl border border-[#40916C]/30 bg-white px-4 py-3 text-sm font-medium text-[#1B4332]">
+                {{ page.props.flash.status }}
+            </div>
+            <div v-if="requestError || page.props.errors?.book_id" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {{ requestError || page.props.errors?.book_id }}
+            </div>
 
-    <BorrowerLayout title="Book Catalog" :prototype-mode="prototypeMode">
-        <div class="space-y-6">
-            <!-- Search & Filters -->
-            <div class="rounded-2xl border border-stone-200/80 bg-white p-4 sm:p-5 shadow-xs space-y-4">
-                <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
-                    <div class="relative md:col-span-2">
-                        <Search class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                        <input
-                            v-model="search"
-                            type="text"
-                            placeholder="Search by title, author, or ISBN..."
-                            class="w-full rounded-xl border border-stone-200 bg-white pl-10 pr-4 py-2 text-sm focus:border-[#40916C] focus:outline-none focus:ring-2 focus:ring-[#D8F3DC]"
-                        />
-                    </div>
-
-                    <select
-                        v-model="category"
-                        class="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none"
-                    >
-                        <option value="All">All Categories</option>
-                        <option v-for="cat in state.categories" :key="cat" :value="cat">{{ cat }}</option>
-                    </select>
-
-                    <div class="flex items-center gap-2">
-                        <select
-                            v-model="availability"
-                            class="flex-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none"
-                        >
-                            <option value="All">All Status</option>
-                            <option value="Available">Available</option>
-                            <option value="Unavailable">Unavailable</option>
-                        </select>
-
-                        <button
-                            type="button"
-                            @click="viewMode = viewMode === 'grid' ? 'list' : 'grid'"
-                            :title="viewMode === 'grid' ? 'Switch to List View' : 'Switch to Grid View'"
-                            class="rounded-xl border border-stone-200 p-2 text-[#1B4332] hover:bg-[#F8F5EE]"
-                        >
-                            <List v-if="viewMode === 'grid'" class="h-4 w-4" />
-                            <LayoutGrid v-else class="h-4 w-4" />
-                        </button>
-                    </div>
+            <div class="flex flex-col gap-3 sm:flex-row">
+                <div class="relative flex-1">
+                    <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input v-model="search" type="search" placeholder="Search title, author, or ISBN..." class="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-9 pr-3 text-sm" />
                 </div>
-
-                <div class="flex items-center justify-between text-xs text-gray-500">
-                    <span>Showing {{ filteredBooks.length }} of {{ state.books.length }} books</span>
-                    <div class="flex items-center gap-2">
-                        <span>Sort by:</span>
-                        <select v-model="sortBy" class="rounded-lg border border-stone-200 bg-white px-2 py-1 text-xs">
-                            <option value="title">Title (A–Z)</option>
-                            <option value="author">Author (A–Z)</option>
-                            <option value="year">Newest</option>
-                        </select>
-                    </div>
+                <select v-model="selectedCategory" aria-label="Filter by category" class="rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm">
+                    <option value="All">All Categories</option>
+                    <option v-for="category in categories" :key="category" :value="category">{{ category }}</option>
+                </select>
+                <div class="flex rounded-xl border border-stone-200 bg-white p-1">
+                    <button type="button" aria-label="Grid view" @click="viewMode = 'grid'" :class="['rounded-lg p-2', viewMode === 'grid' ? 'bg-[#1B4332] text-white' : 'text-gray-500 hover:bg-stone-100']"><Grid2X2 class="h-4 w-4" /></button>
+                    <button type="button" aria-label="List view" @click="viewMode = 'list'" :class="['rounded-lg p-2', viewMode === 'list' ? 'bg-[#1B4332] text-white' : 'text-gray-500 hover:bg-stone-100']"><List class="h-4 w-4" /></button>
                 </div>
             </div>
 
-            <!-- Empty State -->
-            <EmptyState v-if="filteredBooks.length === 0" title="No matching books found" />
+            <EmptyState v-if="filteredBooks.length === 0" title="No books found" description="Try changing your search or category filter." />
 
-            <!-- Grid View -->
-            <div v-else-if="viewMode === 'grid'" class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div
+            <div v-else-if="viewMode === 'grid'" class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <button
                     v-for="book in filteredBooks"
                     :key="book.id"
-                    class="flex flex-col justify-between rounded-2xl border border-stone-200/80 bg-white p-5 shadow-xs"
+                    type="button"
+                    @click="selectedBook = book"
+                    class="overflow-hidden rounded-2xl border border-stone-200/80 bg-white text-left shadow-xs transition hover:-translate-y-0.5 hover:shadow-md"
                 >
-                    <div>
-                        <div
-                            class="flex h-28 w-full items-center justify-center rounded-xl text-white mb-4"
-                            :style="{ backgroundColor: book.coverColor }"
-                        >
-                            <BookOpen class="h-8 w-8" />
-                        </div>
-                        <div class="flex items-start justify-between gap-2">
-                            <h3 class="font-serif text-base font-semibold text-[#1F2937]">{{ book.title }}</h3>
+                    <div class="flex h-44 items-center justify-center bg-[#F8F5EE]">
+                        <img v-if="book.coverImageUrl" :src="book.coverImageUrl" :alt="`${book.title} cover`" class="h-full w-full object-contain" />
+                        <BookOpen v-else class="h-12 w-12 text-[#40916C]" />
+                    </div>
+                    <div class="space-y-2 p-4">
+                        <div class="flex items-start justify-between gap-3">
+                            <h2 class="line-clamp-2 font-serif text-base font-semibold text-[#1B4332]">{{ book.title }}</h2>
                             <StatusBadge :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" />
                         </div>
-                        <p class="mt-1 text-xs text-gray-500">{{ book.author }} &middot; {{ book.category }}</p>
-                        <p class="mt-2 text-xs text-gray-600">
-                            Available copies: <span class="font-semibold text-[#1B4332]">{{ book.availableCopies }}/{{ book.totalCopies }}</span>
-                        </p>
+                        <p class="text-xs text-gray-500">by {{ book.author }}</p>
+                        <div class="flex items-center justify-between pt-1 text-xs text-gray-500">
+                            <span>{{ book.category }}</span>
+                            <span>{{ book.availableCopies }} / {{ book.totalCopies }} available</span>
+                        </div>
                     </div>
-
-                    <div class="mt-4 flex items-center gap-2 pt-3 border-t border-stone-100">
-                        <button
-                            type="button"
-                            @click="selectedBook = book"
-                            class="flex-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-[#1F2937] hover:bg-stone-50"
-                        >
-                            View Details
-                        </button>
-                        <button
-                            type="button"
-                            :disabled="!canBorrowBook(book)"
-                            @click="confirmBorrowBook = book"
-                            class="flex-1 rounded-xl bg-[#1B4332] px-3 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            Request to Borrow
-                        </button>
-                    </div>
-                </div>
+                </button>
             </div>
 
-            <!-- List View -->
-            <div v-else class="space-y-3">
-                <div
-                    v-for="book in filteredBooks"
-                    :key="book.id"
-                    class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs"
-                >
-                    <div class="flex items-center gap-4">
-                        <div
-                            class="flex h-14 w-11 shrink-0 items-center justify-center rounded-lg text-white"
-                            :style="{ backgroundColor: book.coverColor }"
-                        >
-                            <BookOpen class="h-5 w-5" />
-                        </div>
-                        <div>
-                            <h3 class="font-serif text-base font-semibold text-[#1F2937]">{{ book.title }}</h3>
-                            <p class="text-xs text-gray-500">{{ book.author }} &middot; {{ book.category }} &middot; ISBN {{ book.isbn }}</p>
-                        </div>
-                    </div>
-
-                    <div class="flex items-center gap-2.5">
-                        <StatusBadge :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" />
-                        <button
-                            type="button"
-                            @click="selectedBook = book"
-                            class="rounded-xl border border-stone-200 px-3 py-2 text-xs font-semibold text-[#1F2937] hover:bg-stone-50"
-                        >
-                            Details
-                        </button>
-                        <button
-                            type="button"
-                            :disabled="!canBorrowBook(book)"
-                            @click="confirmBorrowBook = book"
-                            class="rounded-xl bg-[#1B4332] px-3 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            Request to Borrow
-                        </button>
-                    </div>
-                </div>
+            <div v-else class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white shadow-xs">
+                <table class="w-full min-w-[700px] text-left text-sm">
+                    <thead class="border-b border-stone-100 bg-[#F8F5EE]/70 text-xs font-semibold uppercase text-gray-500">
+                        <tr><th class="px-4 py-3">Book</th><th class="px-4 py-3">Author</th><th class="px-4 py-3">Category</th><th class="px-4 py-3">ISBN</th><th class="px-4 py-3">Availability</th></tr>
+                    </thead>
+                    <tbody class="divide-y divide-stone-100">
+                        <tr v-for="book in filteredBooks" :key="book.id" @click="selectedBook = book" class="cursor-pointer hover:bg-[#F8F5EE]/50">
+                            <td class="px-4 py-3">
+                                <div class="flex items-center gap-3">
+                                    <img v-if="book.coverImageUrl" :src="book.coverImageUrl" :alt="`${book.title} cover`" class="h-12 w-9 rounded object-cover" />
+                                    <BookOpen v-else class="h-5 w-5 text-[#40916C]" />
+                                    <span class="font-medium">{{ book.title }}</span>
+                                </div>
+                            </td>
+                            <td class="px-4 py-3 text-gray-600">{{ book.author }}</td>
+                            <td class="px-4 py-3 text-gray-600">{{ book.category }}</td>
+                            <td class="px-4 py-3 font-mono text-xs text-gray-500">{{ book.isbn }}</td>
+                            <td class="px-4 py-3"><StatusBadge :status="book.availableCopies > 0 ? `${book.availableCopies} Available` : 'Unavailable'" /></td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
 
         <BookDetailsModal
             :book="selectedBook"
-            :can-borrow="canBorrowBook(selectedBook)"
-            :disabled-reason="disabledReason(selectedBook)"
+            :can-borrow="selectedBook ? canBorrow(selectedBook) : false"
+            :disabled-reason="selectedBook ? disabledReason(selectedBook) : ''"
             @close="selectedBook = null"
-            @borrow="confirmBorrowBook = $event"
+            @borrow="(book) => { requestError = ''; confirmBorrowBook = book; }"
         />
-
         <ConfirmModal
             :open="!!confirmBorrowBook"
-            title="Confirm Borrowing Request"
-            :message="`Submit a borrowing request for '${confirmBorrowBook?.title}'?`"
-            confirm-label="Submit Request"
+            title="Request to Borrow"
+            :message="`Send a borrowing request for '${confirmBorrowBook?.title}'?`"
+            confirm-label="Send Request"
+            :loading="isRequesting"
             @close="confirmBorrowBook = null"
-            @confirm="handleConfirmBorrow"
+            @confirm="submitRequest"
         />
     </BorrowerLayout>
 </template>

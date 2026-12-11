@@ -1,71 +1,114 @@
 <script setup>
-import { reactive, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { ref } from 'vue';
+import { Head, useForm, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
-import { useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
+const props = defineProps({
+    settings: { type: Object, required: true },
+});
 
-const { state, saveLibrarySettings, resetPrototypeData } = useAdminPrototype();
-
-const form = reactive(JSON.parse(JSON.stringify(state.librarySettings)));
+const page = usePage();
+const form = useForm({
+    borrowing_limit: props.settings.borrowingLimit,
+    borrowing_days: props.settings.borrowingDays,
+    overdue_rate: props.settings.overdueRate,
+});
 const saveConfirm = ref(false);
-const resetConfirm = ref(false);
 
-const confirmSave = () => {
-    saveLibrarySettings(JSON.parse(JSON.stringify(form)));
-    saveConfirm.value = false;
-};
-
-const confirmReset = () => {
-    resetPrototypeData();
-    Object.assign(form, JSON.parse(JSON.stringify(state.librarySettings)));
-    resetConfirm.value = false;
+const saveSettings = () => {
+    form.put('/admin_dashboard/settings', {
+        preserveScroll: true,
+        onSuccess: () => {
+            saveConfirm.value = false;
+        },
+    });
 };
 </script>
 
 <template>
-    <Head title="System Settings" />
+    <Head title="Circulation Settings" />
 
-    <AdminLayout title="Settings" :prototype-mode="prototypeMode">
-        <div class="space-y-6">
-            <section class="rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs space-y-4">
-                <h2 class="font-serif text-base font-semibold">General Settings</h2>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                    <div><label class="block text-xs font-medium mb-1">Library Name</label><input v-model="form.libraryName" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block text-xs font-medium mb-1">Contact Email</label><input v-model="form.contactEmail" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block text-xs font-medium mb-1">Contact Number</label><input v-model="form.contactNumber" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block text-xs font-medium mb-1">Library Address</label><input v-model="form.libraryAddress" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                </div>
-            </section>
-
-            <section class="rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs space-y-4">
-                <h2 class="font-serif text-base font-semibold">Borrowing & Fine Settings</h2>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                    <div><label class="block text-xs font-medium mb-1">Max Borrowing Limit</label><input v-model.number="form.maxBorrowLimit" type="number" min="1" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block text-xs font-medium mb-1">Borrowing Duration (Days)</label><input v-model.number="form.borrowDurationDays" type="number" min="1" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    <div><label class="block text-xs font-medium mb-1">Daily Overdue Fine Rate (₱)</label><input v-model.number="form.overdueFineRatePerDay" type="number" min="0" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                </div>
-                <div class="flex flex-wrap gap-5 pt-2 text-xs">
-                    <label class="inline-flex items-center gap-2"><input v-model="form.approvalRequired" type="checkbox" class="accent-[#1B4332]" /> Borrowing Approval Required</label>
-                    <label class="inline-flex items-center gap-2"><input v-model="form.releaseConfirmationRequired" type="checkbox" class="accent-[#1B4332]" /> Release Confirmation Required</label>
-                    <label class="inline-flex items-center gap-2"><input v-model="form.returnConfirmationRequired" type="checkbox" class="accent-[#1B4332]" /> Return Confirmation Required</label>
-                    <label class="inline-flex items-center gap-2"><input v-model="form.enableOverdueFines" type="checkbox" class="accent-[#1B4332]" /> Enable Overdue Fines</label>
-                </div>
-            </section>
-
-            <div class="flex justify-end gap-3">
-                <button type="button" @click="resetConfirm = true" class="rounded-xl border border-stone-200 bg-white px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50">
-                    Reset to Default
-                </button>
-                <button type="button" @click="saveConfirm = true" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C]">
-                    Save Changes
-                </button>
+    <AdminLayout title="Settings">
+        <div class="mx-auto max-w-4xl space-y-6">
+            <div
+                v-if="page.props.flash?.status"
+                role="status"
+                class="rounded-xl border border-[#40916C]/30 bg-white px-4 py-3 text-sm font-medium text-[#1B4332]"
+            >
+                {{ page.props.flash.status }}
             </div>
+
+            <section class="space-y-5 rounded-2xl border border-stone-200/80 bg-white p-5 shadow-xs sm:p-6">
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">Library Rules</p>
+                    <h2 class="mt-1 font-serif text-lg font-semibold text-[#1B4332]">Circulation Settings</h2>
+                    <p class="mt-1 text-sm text-gray-600">These rules are used for borrower requests, release dates, and overdue estimates.</p>
+                </div>
+
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                        <label for="borrowing-limit" class="mb-1 block text-xs font-medium text-gray-700">Maximum Borrowing Limit</label>
+                        <input
+                            id="borrowing-limit"
+                            v-model.number="form.borrowing_limit"
+                            type="number"
+                            min="1"
+                            max="100"
+                            required
+                            class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none"
+                        />
+                        <p v-if="form.errors.borrowing_limit" role="alert" class="mt-1 text-xs text-red-600">{{ form.errors.borrowing_limit }}</p>
+                    </div>
+                    <div>
+                        <label for="borrowing-days" class="mb-1 block text-xs font-medium text-gray-700">Borrowing Period (Days)</label>
+                        <input
+                            id="borrowing-days"
+                            v-model.number="form.borrowing_days"
+                            type="number"
+                            min="1"
+                            max="365"
+                            required
+                            class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none"
+                        />
+                        <p v-if="form.errors.borrowing_days" role="alert" class="mt-1 text-xs text-red-600">{{ form.errors.borrowing_days }}</p>
+                    </div>
+                    <div>
+                        <label for="overdue-rate" class="mb-1 block text-xs font-medium text-gray-700">Overdue Fine (PHP / Day)</label>
+                        <input
+                            id="overdue-rate"
+                            v-model.number="form.overdue_rate"
+                            type="number"
+                            min="0"
+                            max="100000"
+                            step="0.01"
+                            required
+                            class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none"
+                        />
+                        <p v-if="form.errors.overdue_rate" role="alert" class="mt-1 text-xs text-red-600">{{ form.errors.overdue_rate }}</p>
+                    </div>
+                </div>
+
+                <div class="flex justify-end border-t border-stone-100 pt-4">
+                    <button
+                        type="button"
+                        :disabled="form.processing"
+                        @click="saveConfirm = true"
+                        class="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#40916C] disabled:opacity-50"
+                    >
+                        Save Changes
+                    </button>
+                </div>
+            </section>
         </div>
 
-        <ConfirmModal :open="saveConfirm" title="Save System Settings" message="Apply these settings to the shared prototype state?" confirm-label="Save Changes" @close="saveConfirm = false" @confirm="confirmSave" />
-        <ConfirmModal :open="resetConfirm" title="Reset Prototype Data" message="Restore all mock data and settings to their original defaults?" confirm-label="Reset All" danger @close="resetConfirm = false" @confirm="confirmReset" />
+        <ConfirmModal
+            :open="saveConfirm"
+            title="Save Circulation Settings"
+            message="Apply these borrowing limits, duration, and overdue fine rate to the library?"
+            confirm-label="Save Settings"
+            @close="saveConfirm = false"
+            @confirm="saveSettings"
+        />
     </AdminLayout>
 </template>

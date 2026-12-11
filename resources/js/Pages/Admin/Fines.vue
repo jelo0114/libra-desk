@@ -1,70 +1,122 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import SummaryCard from '@/Components/Borrower/SummaryCard.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
-import { formatPeso, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
+import { useInertiaPolling } from '@/Composables/useInertiaPolling';
 import { AlertCircle, CheckCircle2, Receipt, Search } from 'lucide-vue-next';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
+const props = defineProps({
+    summary: { type: Object, required: true },
+    fines: { type: Array, required: true },
+});
 
-const { state, recordFinePayment } = useAdminPrototype();
+const page = usePage();
 const search = ref('');
 const statusFilter = ref('All');
+const typeFilter = ref('All');
 const payTarget = ref(null);
+const paymentError = ref('');
+const processing = ref(false);
 
-const summary = computed(() => ({
-    total: state.fines.reduce((s, f) => s + Number(f.fineAmount), 0),
-    paid: state.fines.filter((f) => f.paymentStatus === 'Paid').reduce((s, f) => s + Number(f.fineAmount), 0),
-    unpaid: state.fines.filter((f) => f.paymentStatus === 'Unpaid').reduce((s, f) => s + Number(f.fineAmount), 0),
-}));
+const filteredFines = computed(() => {
+    const query = search.value.trim().toLowerCase();
 
-const filtered = computed(() => {
-    const q = search.value.trim().toLowerCase();
-    return state.fines.filter((f) => {
-        const matchQ = !q || f.id.toLowerCase().includes(q) || f.borrowerName.toLowerCase().includes(q) || f.bookTitle.toLowerCase().includes(q);
-        const matchS = statusFilter.value === 'All' || f.paymentStatus === statusFilter.value;
-        return matchQ && matchS;
+    return props.fines.filter((fine) => {
+        const matchesSearch = !query
+            || fine.fineId.toLowerCase().includes(query)
+            || fine.borrowerName.toLowerCase().includes(query)
+            || fine.username.toLowerCase().includes(query)
+            || fine.bookTitle.toLowerCase().includes(query)
+            || fine.reason.toLowerCase().includes(query);
+        const matchesStatus = statusFilter.value === 'All' || fine.status === statusFilter.value;
+        const matchesType = typeFilter.value === 'All' || fine.fineType === typeFilter.value;
+
+        return matchesSearch && matchesStatus && matchesType;
     });
+});
+
+const formatPeso = (amount) => `₱${Number(amount || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const recordPayment = () => {
+    if (!payTarget.value) return;
+
+    const fine = payTarget.value;
+    paymentError.value = '';
+    processing.value = true;
+    router.post(`/admin_dashboard/fines/${fine.id}/payment`, {}, {
+        preserveScroll: true,
+        onSuccess: () => {
+            payTarget.value = null;
+        },
+        onError: (errors) => {
+            paymentError.value = Object.values(errors)[0] || 'Unable to record this payment.';
+        },
+        onFinish: () => {
+            processing.value = false;
+        },
+    });
+};
+
+useInertiaPolling(['summary', 'fines'], {
+    enabled: () => !processing.value,
 });
 </script>
 
 <template>
     <Head title="Fine Management" />
 
-    <AdminLayout title="Fines" :prototype-mode="prototypeMode">
+    <AdminLayout title="Fines">
         <div class="space-y-6">
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <SummaryCard label="Total Assessed Fines" :value="formatPeso(summary.total)"><template #icon><Receipt class="h-4 w-4" /></template></SummaryCard>
-                <SummaryCard label="Total Paid Fines" :value="formatPeso(summary.paid)"><template #icon><CheckCircle2 class="h-4 w-4" /></template></SummaryCard>
-                <SummaryCard label="Total Unpaid Fines" :value="formatPeso(summary.unpaid)" :tone="summary.unpaid > 0 ? 'danger' : 'default'"><template #icon><AlertCircle class="h-4 w-4" /></template></SummaryCard>
+            <div v-if="page.props.flash?.status" role="status" class="rounded-xl border border-[#40916C]/30 bg-white px-4 py-3 text-sm font-medium text-[#1B4332]">
+                {{ page.props.flash.status }}
+            </div>
+            <div v-if="paymentError || page.props.errors?.fine" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {{ paymentError || page.props.errors?.fine }}
             </div>
 
-            <div class="flex flex-col sm:flex-row gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <SummaryCard label="Total Assessed Fines" :value="formatPeso(props.summary.total)"><template #icon><Receipt class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Total Paid Fines" :value="formatPeso(props.summary.paid)"><template #icon><CheckCircle2 class="h-4 w-4" /></template></SummaryCard>
+                <SummaryCard label="Total Unpaid Fines" :value="formatPeso(props.summary.unpaid)" :tone="props.summary.unpaid > 0 ? 'danger' : 'default'"><template #icon><AlertCircle class="h-4 w-4" /></template></SummaryCard>
+            </div>
+
+            <div class="flex flex-col gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs lg:flex-row">
                 <div class="relative flex-1">
                     <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                    <input v-model="search" type="text" placeholder="Search fine ID, borrower, book..." class="w-full rounded-xl border border-stone-200 pl-9 pr-3 py-2 text-sm" />
+                    <input v-model="search" type="search" placeholder="Search fine ID, borrower, username, book, reason..." class="w-full rounded-xl border border-stone-200 py-2 pl-9 pr-3 text-sm" />
                 </div>
-                <select v-model="statusFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
+                <select v-model="typeFilter" aria-label="Filter by fine type" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
+                    <option value="All">All Fine Types</option>
+                    <option value="Overdue">Overdue</option>
+                    <option value="Damaged">Damaged</option>
+                    <option value="Destroyed">Destroyed</option>
+                    <option value="Other">Other</option>
+                    <option value="Unspecified">Unspecified legacy</option>
+                </select>
+                <select v-model="statusFilter" aria-label="Filter by payment status" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
                     <option value="All">All Statuses</option>
                     <option value="Unpaid">Unpaid</option>
                     <option value="Paid">Paid</option>
+                    <option value="Waived">Waived</option>
                 </select>
             </div>
 
-            <EmptyState v-if="filtered.length === 0" title="No fines found" />
+            <EmptyState v-if="filteredFines.length === 0" title="No fines found" />
 
             <div v-else class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white shadow-xs">
-                <table class="w-full text-left text-sm">
+                <table class="w-full min-w-[1100px] text-left text-sm">
                     <thead class="border-b border-stone-100 bg-[#F8F5EE]/70 text-xs font-semibold uppercase text-gray-500">
                         <tr>
                             <th class="px-4 py-3">Fine ID</th>
                             <th class="px-4 py-3">Borrower</th>
                             <th class="px-4 py-3">Book Title</th>
-                            <th class="px-4 py-3">Overdue</th>
+                            <th class="px-4 py-3">Fine Type</th>
+                            <th class="px-4 py-3">Overdue Days</th>
+                            <th class="px-4 py-3">Reason</th>
                             <th class="px-4 py-3">Amount</th>
                             <th class="px-4 py-3">Status</th>
                             <th class="px-4 py-3">Paid Date</th>
@@ -72,20 +124,25 @@ const filtered = computed(() => {
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-stone-100">
-                        <tr v-for="fine in filtered" :key="fine.id">
-                            <td class="px-4 py-3 font-mono text-xs font-semibold text-[#1B4332]">{{ fine.id }}</td>
-                            <td class="px-4 py-3 text-xs">{{ fine.borrowerName }}</td>
+                        <tr v-for="fine in filteredFines" :key="fine.id" class="hover:bg-[#F8F5EE]/40">
+                            <td class="px-4 py-3 font-mono text-xs font-semibold text-[#1B4332]">{{ fine.fineId }}</td>
+                            <td class="px-4 py-3">
+                                <p class="text-xs font-medium">{{ fine.borrowerName }}</p>
+                                <p class="text-[11px] text-gray-500">@{{ fine.username }} · {{ fine.borrowerId || 'No ID' }}</p>
+                            </td>
                             <td class="px-4 py-3 text-xs font-medium">{{ fine.bookTitle }}</td>
-                            <td class="px-4 py-3 text-xs">{{ fine.overdueDays }}d</td>
-                            <td class="px-4 py-3 text-xs font-semibold">{{ formatPeso(fine.fineAmount) }}</td>
-                            <td class="px-4 py-3"><StatusBadge :status="fine.paymentStatus" /></td>
-                            <td class="px-4 py-3 text-xs text-gray-500">{{ fine.paymentDate || '—' }}</td>
+                            <td class="px-4 py-3 text-xs">{{ fine.fineType }}</td>
+                            <td class="px-4 py-3 text-xs">{{ fine.overdueDays ?? '—' }}</td>
+                            <td class="max-w-64 px-4 py-3 text-xs text-gray-600">{{ fine.reason }}</td>
+                            <td class="px-4 py-3 text-xs font-semibold">{{ formatPeso(fine.amount) }}</td>
+                            <td class="px-4 py-3"><StatusBadge :status="fine.status" /></td>
+                            <td class="px-4 py-3 text-xs text-gray-500">{{ fine.paidDate || '—' }}</td>
                             <td class="px-4 py-3 text-right">
                                 <button
-                                    v-if="fine.paymentStatus === 'Unpaid'"
+                                    v-if="fine.status === 'Unpaid'"
                                     type="button"
-                                    @click="payTarget = fine"
-                                    class="rounded-lg bg-[#1B4332] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#40916C]"
+                                    @click="payTarget = fine; paymentError = ''"
+                                    class="rounded-lg bg-[#1B4332] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#40916C]"
                                 >
                                     Record Payment
                                 </button>
@@ -98,11 +155,12 @@ const filtered = computed(() => {
 
         <ConfirmModal
             :open="!!payTarget"
-            title="Record Simulated Payment"
-            :message="`Mark fine ${payTarget?.id} (${formatPeso(payTarget?.fineAmount)}) for ${payTarget?.borrowerName} as Paid?`"
+            title="Record Full Fine Payment"
+            :message="`Record full payment of ${formatPeso(payTarget?.amount)} for ${payTarget?.fineId} (${payTarget?.borrowerName})? This will mark the fine as Paid.`"
             confirm-label="Record Payment"
+            :loading="processing"
             @close="payTarget = null"
-            @confirm="recordFinePayment(payTarget.id); payTarget = null"
+            @confirm="recordPayment"
         />
     </AdminLayout>
 </template>
