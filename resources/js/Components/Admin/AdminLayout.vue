@@ -1,0 +1,342 @@
+<script setup>
+import { computed, ref } from 'vue';
+import { Link, router, usePage } from '@inertiajs/vue3';
+import LibraLogo from '@/Components/LibraLogo.vue';
+import { dismissToast, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
+import {
+    Activity,
+    AlertTriangle,
+    Bell,
+    BookCopy,
+    BookOpen,
+    ChevronDown,
+    ClipboardList,
+    FileBarChart2,
+    FolderTree,
+    LayoutDashboard,
+    LogOut,
+    Menu,
+    Receipt,
+    RotateCcw,
+    Settings,
+    Undo2,
+    User,
+    Users,
+    X,
+} from 'lucide-vue-next';
+
+const props = defineProps({
+    title: {
+        type: String,
+        required: true,
+    },
+    prototypeMode: {
+        type: Boolean,
+        default: false,
+    },
+});
+
+const page = usePage();
+const {
+    state,
+    toasts,
+    adminUnreadCount,
+    pendingRequestsCount,
+    pendingReturnsCount,
+    resetPrototypeData,
+} = useAdminPrototype();
+
+const sidebarOpen = ref(false);
+const profileDropdownOpen = ref(false);
+
+const basePrefix = computed(() =>
+    props.prototypeMode || page.url.startsWith('/prototype/admin_dashboard')
+        ? '/prototype/admin_dashboard'
+        : '/admin_dashboard'
+);
+
+const todayFormatted = new Date().toLocaleDateString('en-US', {
+    weekday: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+});
+
+const navGroups = computed(() => [
+    {
+        label: 'Overview',
+        items: [
+            { name: 'Dashboard', href: `${basePrefix.value}`, icon: LayoutDashboard, exact: true },
+        ],
+    },
+    {
+        label: 'Library Management',
+        items: [
+            { name: 'Books', href: `${basePrefix.value}/books`, icon: BookOpen },
+            { name: 'Categories', href: `${basePrefix.value}/categories`, icon: FolderTree },
+            { name: 'Borrowers', href: `${basePrefix.value}/borrowers`, icon: Users },
+        ],
+    },
+    {
+        label: 'Transactions',
+        items: [
+            {
+                name: 'Borrowing Requests',
+                href: `${basePrefix.value}/requests`,
+                icon: ClipboardList,
+                badge: pendingRequestsCount.value,
+            },
+            { name: 'Active Borrowings', href: `${basePrefix.value}/borrowings`, icon: BookCopy },
+            {
+                name: 'Return Requests',
+                href: `${basePrefix.value}/returns`,
+                icon: Undo2,
+                badge: pendingReturnsCount.value,
+            },
+            { name: 'Overdue Books', href: `${basePrefix.value}/overdue`, icon: AlertTriangle },
+            { name: 'Fines', href: `${basePrefix.value}/fines`, icon: Receipt },
+        ],
+    },
+    {
+        label: 'Monitoring',
+        items: [
+            { name: 'Reports', href: `${basePrefix.value}/reports`, icon: FileBarChart2 },
+            { name: 'Activity Logs', href: `${basePrefix.value}/activity-logs`, icon: Activity },
+        ],
+    },
+    {
+        label: 'Account and System',
+        items: [
+            {
+                name: 'Notifications',
+                href: `${basePrefix.value}/notifications`,
+                icon: Bell,
+                badge: adminUnreadCount.value,
+            },
+            { name: 'Settings', href: `${basePrefix.value}/settings`, icon: Settings },
+            { name: 'Profile', href: `${basePrefix.value}/profile`, icon: User },
+        ],
+    },
+]);
+
+const isActive = (item) => {
+    const current = page.url.split('?')[0];
+    if (item.exact) return current === item.href;
+    return current.startsWith(item.href);
+};
+
+const displayName = computed(
+    () => page.props.auth?.user?.name || state.adminProfile.name
+);
+
+const initials = computed(() =>
+    displayName.value
+        .split(' ')
+        .map((n) => n[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase()
+);
+
+const logout = () => {
+    if (props.prototypeMode || page.url.startsWith('/prototype/')) {
+        router.visit('/admin/login');
+        return;
+    }
+    router.post('/logout');
+};
+</script>
+
+<template>
+    <div class="min-h-screen bg-[#F8F5EE] text-[#1F2937] flex">
+        <div
+            v-if="sidebarOpen"
+            class="fixed inset-0 z-30 bg-black/35 lg:hidden"
+            @click="sidebarOpen = false"
+        />
+
+        <!-- Collapsible Sidebar -->
+        <aside
+            :class="[
+                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:static lg:translate-x-0',
+                sidebarOpen ? 'translate-x-0' : '-translate-x-full',
+            ]"
+        >
+            <div class="flex items-center justify-between border-b border-white/10 px-5 py-4">
+                <LibraLogo variant="light" compact :show-tagline="false" />
+                <button
+                    type="button"
+                    @click="sidebarOpen = false"
+                    class="rounded-lg p-1 text-[#D8F3DC] hover:bg-white/10 lg:hidden"
+                >
+                    <X class="h-5 w-5" />
+                </button>
+            </div>
+
+            <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+                <div v-for="group in navGroups" :key="group.label">
+                    <p class="px-3 text-[11px] font-semibold uppercase tracking-wider text-[#D8F3DC]/60">
+                        {{ group.label }}
+                    </p>
+                    <div class="mt-1.5 space-y-0.5">
+                        <Link
+                            v-for="item in group.items"
+                            :key="item.href"
+                            :href="item.href"
+                            @click="sidebarOpen = false"
+                            :class="[
+                                'flex items-center justify-between rounded-xl px-3 py-2 text-sm font-medium transition-colors',
+                                isActive(item)
+                                    ? 'bg-[#40916C] text-white shadow-xs'
+                                    : 'text-[#D8F3DC]/85 hover:bg-white/10 hover:text-white',
+                            ]"
+                        >
+                            <span class="flex items-center gap-3">
+                                <component :is="item.icon" class="h-4 w-4 shrink-0" />
+                                <span>{{ item.name }}</span>
+                            </span>
+                            <span
+                                v-if="item.badge"
+                                class="rounded-full bg-[#D8F3DC] px-2 py-0.5 text-[11px] font-bold text-[#1B4332]"
+                            >
+                                {{ item.badge }}
+                            </span>
+                        </Link>
+                    </div>
+                </div>
+            </nav>
+
+            <div class="border-t border-white/10 p-3 space-y-1">
+                <button
+                    type="button"
+                    @click="resetPrototypeData"
+                    class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-[#D8F3DC]/80 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                    <RotateCcw class="h-4 w-4" />
+                    <span>Reset Demo Data</span>
+                </button>
+                <button
+                    type="button"
+                    @click="logout"
+                    class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-[#D8F3DC]/90 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                    <LogOut class="h-4 w-4" />
+                    <span>Logout</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <div class="flex flex-1 flex-col min-w-0">
+            <header class="sticky top-0 z-20 border-b border-stone-200/80 bg-white/95 backdrop-blur-sm print:hidden">
+                <div class="flex items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+                    <div class="flex items-center gap-3">
+                        <button
+                            type="button"
+                            @click="sidebarOpen = !sidebarOpen"
+                            aria-label="Toggle sidebar"
+                            class="rounded-xl border border-stone-200 p-2 text-[#1F2937] hover:bg-stone-50 lg:hidden"
+                        >
+                            <Menu class="h-4 w-4" />
+                        </button>
+                        <div>
+                            <h1 class="font-serif text-lg sm:text-xl font-semibold text-[#1B4332]">
+                                {{ title }}
+                            </h1>
+                            <p class="text-[11px] text-gray-500">{{ todayFormatted }}</p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-3">
+                        <Link
+                            :href="`${basePrefix}/notifications`"
+                            class="relative rounded-xl border border-stone-200 bg-white p-2 text-gray-600 hover:border-[#40916C] hover:text-[#1B4332] transition-colors"
+                            aria-label="Notifications"
+                        >
+                            <Bell class="h-4 w-4" />
+                            <span
+                                v-if="adminUnreadCount > 0"
+                                class="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white"
+                            >
+                                {{ adminUnreadCount }}
+                            </span>
+                        </Link>
+
+                        <div class="relative">
+                            <button
+                                type="button"
+                                @click="profileDropdownOpen = !profileDropdownOpen"
+                                class="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white py-1.5 pl-1.5 pr-3 hover:border-[#40916C] transition-colors"
+                            >
+                                <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B4332] text-xs font-bold text-[#D8F3DC]">
+                                    {{ initials }}
+                                </div>
+                                <span class="hidden sm:inline text-xs font-semibold text-[#1F2937]">
+                                    {{ displayName }}
+                                </span>
+                                <ChevronDown class="h-3.5 w-3.5 text-gray-400" />
+                            </button>
+
+                            <div
+                                v-if="profileDropdownOpen"
+                                class="absolute right-0 mt-2 w-48 rounded-xl border border-stone-200 bg-white py-1.5 shadow-lg"
+                            >
+                                <Link
+                                    :href="`${basePrefix}/profile`"
+                                    @click="profileDropdownOpen = false"
+                                    class="flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1F2937] hover:bg-[#F8F5EE]"
+                                >
+                                    <User class="h-3.5 w-3.5 text-[#40916C]" />
+                                    <span>Admin Profile</span>
+                                </Link>
+                                <Link
+                                    :href="`${basePrefix}/settings`"
+                                    @click="profileDropdownOpen = false"
+                                    class="flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1F2937] hover:bg-[#F8F5EE]"
+                                >
+                                    <Settings class="h-3.5 w-3.5 text-[#40916C]" />
+                                    <span>System Settings</span>
+                                </Link>
+                                <button
+                                    type="button"
+                                    @click="logout"
+                                    class="flex w-full items-center gap-2 px-4 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
+                                >
+                                    <LogOut class="h-3.5 w-3.5" />
+                                    <span>Logout</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <main class="flex-1 p-4 sm:p-6 lg:p-8">
+                <div class="mx-auto max-w-7xl">
+                    <slot />
+                </div>
+            </main>
+        </div>
+
+        <!-- Toast Notifications -->
+        <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm print:hidden">
+            <div
+                v-for="toast in toasts"
+                :key="toast.id"
+                :class="[
+                    'flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium shadow-lg',
+                    toast.type === 'danger'
+                        ? 'border-red-200 bg-red-50 text-red-800'
+                        : toast.type === 'warning'
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : 'border-[#40916C]/30 bg-white text-[#1B4332]',
+                ]"
+            >
+                <span>{{ toast.message }}</span>
+                <button type="button" @click="dismissToast(toast.id)" class="text-gray-400 hover:text-gray-600">
+                    <X class="h-3.5 w-3.5" />
+                </button>
+            </div>
+        </div>
+    </div>
+</template>
