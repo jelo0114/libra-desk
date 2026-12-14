@@ -1,15 +1,19 @@
 <?php
 
-use App\Http\Controllers\AdminDashboardController;
+use App\Http\Controllers\AccountController;
+use App\Http\Controllers\AdminActivityLogController;
 use App\Http\Controllers\AdminBookController;
 use App\Http\Controllers\AdminBorrowerController;
-use App\Http\Controllers\CirculationController;
-use App\Http\Controllers\BorrowerCirculationController;
+use App\Http\Controllers\AdminDashboardController;
+use App\Http\Controllers\AdminReportController;
 use App\Http\Controllers\Auth\AdminAuthController;
 use App\Http\Controllers\Auth\BorrowerAuthController;
 use App\Http\Controllers\Auth\BorrowerRegistrationController;
 use App\Http\Controllers\Auth\LogoutController;
+use App\Http\Controllers\BorrowerCirculationController;
 use App\Http\Controllers\BorrowerDashboardController;
+use App\Http\Controllers\CirculationController;
+use App\Http\Controllers\UserNotificationController;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -56,8 +60,14 @@ Route::middleware(['auth', 'role:'.User::ROLE_BORROWER])->prefix('borrower_dashb
     Route::get('/returns', [BorrowerCirculationController::class, 'returnRequests'])->name('borrower.returns');
     Route::get('/history', [BorrowerCirculationController::class, 'history'])->name('borrower.history');
     Route::get('/fines', [BorrowerCirculationController::class, 'fines'])->name('borrower.fines');
-    Route::get('/notifications', fn () => Inertia::render('Borrower/Notifications'))->name('borrower.notifications');
-    Route::get('/profile', fn () => Inertia::render('Borrower/Profile'))->name('borrower.profile');
+    Route::get('/notifications', [UserNotificationController::class, 'index'])->name('borrower.notifications');
+    Route::patch('/notifications/{notification}/read', [UserNotificationController::class, 'markRead'])->name('borrower.notifications.read');
+    Route::patch('/notifications/read-all', [UserNotificationController::class, 'markAllRead'])->name('borrower.notifications.read-all');
+    Route::get('/settings', [CirculationController::class, 'borrowerSettings'])->name('borrower.settings');
+    Route::put('/settings', [AccountController::class, 'updateSettings'])->name('borrower.settings.update');
+    Route::get('/profile', [AccountController::class, 'profile'])->name('borrower.profile');
+    Route::put('/profile', [AccountController::class, 'updateProfile'])->name('borrower.profile.update');
+    Route::put('/password', [AccountController::class, 'updatePassword'])->name('borrower.password.update');
 });
 
 Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')->group(function (): void {
@@ -75,6 +85,7 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::post('/fines/{fine}/payment', [CirculationController::class, 'recordPayment'])
         ->name('admin.fines.payment');
     Route::get('/books', [AdminBookController::class, 'index'])->name('admin.books');
+    Route::get('/books/isbn', [AdminBookController::class, 'lookupIsbn'])->name('admin.books.isbn');
     Route::post('/books', [AdminBookController::class, 'store'])->name('admin.books.store');
     Route::put('/books/{book}', [AdminBookController::class, 'update'])->name('admin.books.update');
     Route::delete('/books/{book}', [AdminBookController::class, 'destroy'])->name('admin.books.destroy');
@@ -88,12 +99,17 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::get('/returns', [CirculationController::class, 'returnRequests'])->name('admin.returns');
     Route::get('/overdue', [CirculationController::class, 'overdueBooks'])->name('admin.overdue');
     Route::get('/fines', [CirculationController::class, 'fines'])->name('admin.fines');
-    Route::get('/reports', fn () => Inertia::render('Admin/Reports'))->name('admin.reports');
-    Route::get('/activity-logs', fn () => Inertia::render('Admin/ActivityLogs'))->name('admin.logs');
-    Route::get('/notifications', fn () => Inertia::render('Admin/Notifications'))->name('admin.notifications');
+    Route::get('/reports', AdminReportController::class)->name('admin.reports');
+    Route::get('/activity-logs', AdminActivityLogController::class)->name('admin.logs');
+    Route::get('/notifications', [UserNotificationController::class, 'index'])->name('admin.notifications');
+    Route::patch('/notifications/{notification}/read', [UserNotificationController::class, 'markRead'])->name('admin.notifications.read');
+    Route::patch('/notifications/read-all', [UserNotificationController::class, 'markAllRead'])->name('admin.notifications.read-all');
     Route::get('/settings', [CirculationController::class, 'settings'])->name('admin.settings');
     Route::put('/settings', [CirculationController::class, 'updateSettings'])->name('admin.settings.update');
-    Route::get('/profile', fn () => Inertia::render('Admin/Profile'))->name('admin.profile');
+    Route::put('/account-settings', [AccountController::class, 'updateSettings'])->name('admin.account-settings.update');
+    Route::get('/profile', [AccountController::class, 'profile'])->name('admin.profile');
+    Route::put('/profile', [AccountController::class, 'updateProfile'])->name('admin.profile.update');
+    Route::put('/password', [AccountController::class, 'updatePassword'])->name('admin.password.update');
 });
 
 // Development-only prototype preview routes (no DB or authentication required)
@@ -106,8 +122,9 @@ if (app()->environment('local')) {
         Route::get('/returns', fn () => Inertia::render('Borrower/ReturnRequests', ['prototypeMode' => true]));
         Route::get('/history', fn () => Inertia::render('Borrower/BorrowingHistory', ['prototypeMode' => true]));
         Route::get('/fines', fn () => Inertia::render('Borrower/MyFines', ['prototypeMode' => true]));
-        Route::get('/notifications', fn () => Inertia::render('Borrower/Notifications', ['prototypeMode' => true]));
-        Route::get('/profile', fn () => Inertia::render('Borrower/Profile', ['prototypeMode' => true]));
+        Route::get('/notifications', fn () => redirect()->route('login'));
+        Route::get('/settings', fn () => redirect()->route('login'));
+        Route::get('/profile', fn () => redirect()->route('login'));
     });
 
     Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('prototype/admin_dashboard')->group(function (): void {
@@ -122,8 +139,8 @@ if (app()->environment('local')) {
         Route::get('/fines', fn () => redirect()->route('admin.fines'));
         Route::get('/reports', fn () => Inertia::render('Admin/Reports', ['prototypeMode' => true]));
         Route::get('/activity-logs', fn () => Inertia::render('Admin/ActivityLogs', ['prototypeMode' => true]));
-        Route::get('/notifications', fn () => Inertia::render('Admin/Notifications', ['prototypeMode' => true]));
+        Route::get('/notifications', fn () => redirect()->route('admin.notifications'));
         Route::get('/settings', fn () => redirect()->route('admin.settings'));
-        Route::get('/profile', fn () => Inertia::render('Admin/Profile', ['prototypeMode' => true]));
+        Route::get('/profile', fn () => redirect()->route('admin.profile'));
     });
 }

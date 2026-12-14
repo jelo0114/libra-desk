@@ -29,6 +29,7 @@ class UserFactory extends Factory
             'username' => fake()->unique()->userName(),
             'password' => static::$password ??= Hash::make('access1234'),
             'role' => User::ROLE_BORROWER,
+            'status' => 'Active',
             'remember_token' => Str::random(10),
         ];
     }

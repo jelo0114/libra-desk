@@ -53,6 +53,10 @@ const emit = defineEmits(['close', 'borrow']);
                 <p class="leading-relaxed">{{ book.description }}</p>
 
                 <div class="grid grid-cols-2 gap-3 rounded-xl border border-stone-100 bg-[#F8F5EE] p-3.5 text-xs">
+                    <div class="col-span-2">
+                        <span class="text-gray-500">Book Identifier</span>
+                        <p class="font-mono font-semibold text-[#1F2937]">{{ book.bookCode }}</p>
+                    </div>
                     <div>
                         <span class="text-gray-500">ISBN</span>
                         <p class="font-semibold text-[#1F2937]">{{ book.isbn }}</p>

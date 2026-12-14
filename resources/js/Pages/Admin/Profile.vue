@@ -1,92 +1,112 @@
 <script setup>
-import { reactive, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { computed } from 'vue';
+import { Head, useForm, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
-import { pushToast, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
-
-const { state } = useAdminPrototype();
-
-const profileForm = reactive({
-    name: state.adminProfile.name,
-    email: state.adminProfile.email,
-    contactNumber: state.adminProfile.contactNumber,
+const props = defineProps({ profile: { type: Object, required: true } });
+const page = usePage();
+const profileForm = useForm({
+    name: props.profile.name,
+    username: props.profile.username,
+    email: props.profile.email || '',
+    phone: props.profile.phone || '',
+    profile_picture: null,
 });
-const passwordForm = reactive({ current: '', next: '', confirm: '' });
-const passwordError = ref('');
-
-const saveProfile = () => {
-    state.adminProfile.name = profileForm.name;
-    state.adminProfile.email = profileForm.email;
-    state.adminProfile.contactNumber = profileForm.contactNumber;
-    pushToast('Admin profile updated in prototype state.', 'success');
-};
-
-const savePassword = () => {
-    if (!passwordForm.current || passwordForm.next.length < 8) {
-        passwordError.value = 'New access code must be at least 8 characters.';
-        return;
-    }
-    if (passwordForm.next !== passwordForm.confirm) {
-        passwordError.value = 'Access code confirmation does not match.';
-        return;
-    }
-    passwordError.value = '';
-    passwordForm.current = '';
-    passwordForm.next = '';
-    passwordForm.confirm = '';
-    pushToast('Access code change simulated (no database modified).', 'success');
-};
+const passwordForm = useForm({
+    current_password: '',
+    password: '',
+    password_confirmation: '',
+});
+const initials = computed(() => props.profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase());
+const saveProfile = () => profileForm.put('/admin_dashboard/profile', { preserveScroll: true, forceFormData: true });
+const changePassword = () => passwordForm.put('/admin_dashboard/password', {
+    preserveScroll: true,
+    onSuccess: () => passwordForm.reset(),
+});
 </script>
 
 <template>
     <Head title="Admin Profile" />
 
-    <AdminLayout title="Profile" :prototype-mode="prototypeMode">
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <section class="rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs space-y-4">
-                <div class="flex items-center gap-4">
-                    <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1B4332] font-serif text-xl font-semibold text-[#D8F3DC]">
-                        AD
-                    </div>
-                    <div>
-                        <h2 class="font-serif text-lg font-semibold">{{ state.adminProfile.name }}</h2>
-                        <p class="text-xs text-gray-500">{{ state.adminProfile.adminId }}</p>
-                        <div class="mt-1 flex gap-2">
-                            <StatusBadge :status="state.adminProfile.status" />
+    <AdminLayout title="Profile">
+        <div class="space-y-5">
+            <p v-if="page.props.flash?.status" role="status" class="rounded-xl border border-[#40916C]/30 bg-white px-4 py-3 text-sm font-medium text-[#1B4332]">
+                {{ page.props.flash.status }}
+            </p>
+            <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <section class="space-y-4 rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs">
+                    <div class="flex items-center gap-4">
+                        <img v-if="profile.photoUrl" :src="profile.photoUrl" alt="Profile picture" class="h-14 w-14 rounded-2xl object-cover" />
+                        <div v-else class="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1B4332] font-serif text-xl font-semibold text-[#D8F3DC]">{{ initials }}</div>
+                        <div>
+                            <h2 class="font-serif text-lg font-semibold">{{ profile.name }}</h2>
+                            <p class="text-xs text-gray-500">{{ profile.username }}</p>
+                            <StatusBadge class="mt-1" :status="profile.status" />
                         </div>
                     </div>
+                    <dl class="space-y-2 border-t border-stone-100 pt-4 text-xs">
+                        <div><dt class="text-gray-500">Role</dt><dd class="font-semibold">{{ profile.role }}</dd></div>
+                        <div><dt class="text-gray-500">Email</dt><dd class="font-medium">{{ profile.email || 'Not set' }}</dd></div>
+                        <div><dt class="text-gray-500">Contact Number</dt><dd class="font-medium">{{ profile.phone || 'Not set' }}</dd></div>
+                        <div><dt class="text-gray-500">Registration Date</dt><dd class="font-medium">{{ profile.registeredAt || '—' }}</dd></div>
+                    </dl>
+                </section>
+
+                <div class="space-y-5 lg:col-span-2">
+                    <form @submit.prevent="saveProfile" class="space-y-4 rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs">
+                        <h3 class="font-serif text-base font-semibold">Edit Profile</h3>
+                        <div class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">Full Name</label>
+                                <input v-model="profileForm.name" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <p v-if="profileForm.errors.name" class="mt-1 text-xs text-red-600">{{ profileForm.errors.name }}</p>
+                            </div>
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">Username</label>
+                                <input v-model="profileForm.username" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <p v-if="profileForm.errors.username" class="mt-1 text-xs text-red-600">{{ profileForm.errors.username }}</p>
+                            </div>
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">Email</label>
+                                <input v-model="profileForm.email" type="email" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <p v-if="profileForm.errors.email" class="mt-1 text-xs text-red-600">{{ profileForm.errors.email }}</p>
+                            </div>
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">Contact Number</label>
+                                <input v-model="profileForm.phone" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <p v-if="profileForm.errors.phone" class="mt-1 text-xs text-red-600">{{ profileForm.errors.phone }}</p>
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="mb-1 block text-xs font-medium">Profile Picture</label>
+                                <input type="file" accept="image/*" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" @input="profileForm.profile_picture = $event.target.files[0]" />
+                                <p v-if="profileForm.errors.profile_picture" class="mt-1 text-xs text-red-600">{{ profileForm.errors.profile_picture }}</p>
+                            </div>
+                        </div>
+                        <button :disabled="profileForm.processing" type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Save Profile</button>
+                    </form>
+
+                    <form @submit.prevent="changePassword" class="space-y-4 rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs">
+                        <h3 class="font-serif text-base font-semibold">Change Password</h3>
+                        <div class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">Current Password</label>
+                                <input v-model="passwordForm.current_password" type="password" required autocomplete="current-password" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <p v-if="passwordForm.errors.current_password" class="mt-1 text-xs text-red-600">{{ passwordForm.errors.current_password }}</p>
+                            </div>
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">New Password</label>
+                                <input v-model="passwordForm.password" type="password" required autocomplete="new-password" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <p v-if="passwordForm.errors.password" class="mt-1 text-xs text-red-600">{{ passwordForm.errors.password }}</p>
+                            </div>
+                            <div>
+                                <label class="mb-1 block text-xs font-medium">Confirm Password</label>
+                                <input v-model="passwordForm.password_confirmation" type="password" required autocomplete="new-password" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                            </div>
+                        </div>
+                        <button :disabled="passwordForm.processing" type="submit" class="rounded-xl border border-[#1B4332] px-4 py-2 text-xs font-semibold text-[#1B4332] disabled:opacity-50">Update Password</button>
+                    </form>
                 </div>
-                <dl class="space-y-2 border-t border-stone-100 pt-4 text-xs">
-                    <div><dt class="text-gray-500">Role</dt><dd class="font-semibold">{{ state.adminProfile.role }}</dd></div>
-                    <div><dt class="text-gray-500">Email</dt><dd class="font-medium">{{ state.adminProfile.email }}</dd></div>
-                    <div><dt class="text-gray-500">Contact</dt><dd class="font-medium">{{ state.adminProfile.contactNumber }}</dd></div>
-                </dl>
-            </section>
-
-            <div class="lg:col-span-2 space-y-6">
-                <form @submit.prevent="saveProfile" class="rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs space-y-4">
-                    <h3 class="font-serif text-base font-semibold">Edit Profile</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                        <div><label class="block text-xs font-medium mb-1">Full Name</label><input v-model="profileForm.name" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                        <div><label class="block text-xs font-medium mb-1">Email</label><input v-model="profileForm.email" type="email" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                        <div><label class="block text-xs font-medium mb-1">Contact</label><input v-model="profileForm.contactNumber" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    </div>
-                    <button type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white">Save Profile</button>
-                </form>
-
-                <form @submit.prevent="savePassword" class="rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs space-y-4">
-                    <h3 class="font-serif text-base font-semibold">Change Access Code (Simulated)</h3>
-                    <p v-if="passwordError" class="text-xs font-medium text-red-600">{{ passwordError }}</p>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                        <div><label class="block text-xs font-medium mb-1">Current</label><input v-model="passwordForm.current" type="password" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                        <div><label class="block text-xs font-medium mb-1">New</label><input v-model="passwordForm.next" type="password" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                        <div><label class="block text-xs font-medium mb-1">Confirm</label><input v-model="passwordForm.confirm" type="password" class="w-full rounded-xl border border-stone-200 px-3 py-2" /></div>
-                    </div>
-                    <button type="submit" class="rounded-xl border border-[#1B4332] px-4 py-2 text-xs font-semibold text-[#1B4332]">Update Access Code</button>
-                </form>
             </div>
         </div>
     </AdminLayout>

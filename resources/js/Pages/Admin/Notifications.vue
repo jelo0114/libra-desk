@@ -1,60 +1,57 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, router } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
-import { useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
-import { Bell, CheckCheck, Trash2 } from 'lucide-vue-next';
+import { Bell, CheckCheck } from 'lucide-vue-next';
 
-defineProps({ prototypeMode: { type: Boolean, default: false } });
+const props = defineProps({
+    notifications: { type: Array, default: () => [] },
+    unreadCount: { type: Number, default: 0 },
+});
 
-const { state, adminUnreadCount, markAdminNotificationRead, markAllAdminNotificationsRead, deleteAdminNotification } = useAdminPrototype();
 const tab = ref('all');
-
 const displayed = computed(() =>
-    tab.value === 'unread' ? state.adminNotifications.filter((n) => !n.read) : state.adminNotifications
+    tab.value === 'unread' ? props.notifications.filter((item) => !item.read) : props.notifications
 );
+const markRead = (id) => router.patch(`/admin_dashboard/notifications/${id}/read`, {}, { preserveScroll: true });
+const markAllRead = () => router.patch('/admin_dashboard/notifications/read-all', {}, { preserveScroll: true });
 </script>
 
 <template>
     <Head title="Admin Notifications" />
 
-    <AdminLayout title="Notifications" :prototype-mode="prototypeMode">
+    <AdminLayout title="Notifications">
         <div class="space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-white p-4 shadow-xs">
                 <div class="flex gap-2">
                     <button type="button" @click="tab = 'all'" :class="['rounded-xl px-3.5 py-1.5 text-xs font-semibold', tab === 'all' ? 'bg-[#1B4332] text-white' : 'bg-[#F8F5EE]']">
-                        All ({{ state.adminNotifications.length }})
+                        All ({{ notifications.length }})
                     </button>
                     <button type="button" @click="tab = 'unread'" :class="['rounded-xl px-3.5 py-1.5 text-xs font-semibold', tab === 'unread' ? 'bg-[#1B4332] text-white' : 'bg-[#F8F5EE]']">
-                        Unread ({{ adminUnreadCount }})
+                        Unread ({{ unreadCount }})
                     </button>
                 </div>
-                <button type="button" @click="markAllAdminNotificationsRead" :disabled="adminUnreadCount === 0" class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-[#1B4332] disabled:opacity-50">
+                <button type="button" @click="markAllRead" :disabled="unreadCount === 0" class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-semibold text-[#1B4332] disabled:opacity-50">
                     <CheckCheck class="h-3.5 w-3.5" /> Mark All as Read
                 </button>
             </div>
 
-            <EmptyState v-if="displayed.length === 0" title="No notifications" />
+            <EmptyState v-if="displayed.length === 0" title="No notifications" description="You're all caught up." />
 
             <div v-else class="space-y-2.5">
-                <div
-                    v-for="notif in displayed"
-                    :key="notif.id"
-                    :class="['flex items-start justify-between gap-4 rounded-2xl border p-4 shadow-2xs', notif.read ? 'border-stone-200/80 bg-white' : 'border-[#40916C]/40 bg-[#D8F3DC]/25']"
-                >
+                <div v-for="notification in displayed" :key="notification.id" :class="['flex items-start justify-between gap-4 rounded-2xl border p-4 shadow-2xs', notification.read ? 'border-stone-200/80 bg-white' : 'border-[#40916C]/40 bg-[#D8F3DC]/25']">
                     <div class="flex items-start gap-3">
                         <Bell class="mt-0.5 h-4 w-4 shrink-0 text-[#1B4332]" />
                         <div>
-                            <p class="text-sm font-semibold">{{ notif.title }}</p>
-                            <p class="text-xs text-gray-600">{{ notif.message }}</p>
-                            <p class="mt-1 text-[11px] text-gray-400">{{ notif.category }} &middot; {{ notif.date }}</p>
+                            <p class="text-sm font-semibold">{{ notification.title }}</p>
+                            <p class="text-xs text-gray-600">{{ notification.message }}</p>
+                            <p class="mt-1 text-[11px] text-gray-400">{{ notification.type }} · {{ notification.date }}</p>
                         </div>
                     </div>
-                    <div class="flex items-center gap-2 shrink-0">
-                        <button v-if="!notif.read" type="button" @click="markAdminNotificationRead(notif.id)" class="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1B4332]">Mark as Read</button>
-                        <button type="button" @click="deleteAdminNotification(notif.id)" class="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600"><Trash2 class="h-4 w-4" /></button>
-                    </div>
+                    <button v-if="!notification.read" type="button" @click="markRead(notification.id)" class="shrink-0 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1B4332]">
+                        Mark as Read
+                    </button>
                 </div>
             </div>
         </div>

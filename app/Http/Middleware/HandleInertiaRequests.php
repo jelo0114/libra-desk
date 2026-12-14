@@ -2,7 +2,9 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\UserNotification;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -36,6 +38,7 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
+        $settings = $user?->settings;
 
         return [
             ...parent::share($request),
@@ -45,8 +48,17 @@ class HandleInertiaRequests extends Middleware
                     'name' => $user->name,
                     'username' => $user->username,
                     'role' => $user->role,
+                    'profilePhotoUrl' => $user->profile_photo_path
+                        ? Storage::disk('public')->url($user->profile_photo_path)
+                        : null,
                 ] : null,
             ],
+            'unreadNotificationsCount' => $user
+                ? UserNotification::query()->where('user_id', $user->getKey())->whereNull('read_at')->count()
+                : 0,
+            'userSettings' => $user ? [
+                'accountPreferences' => $settings?->account_preferences ?? [],
+            ] : null,
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
             ],

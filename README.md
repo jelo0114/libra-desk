@@ -21,6 +21,10 @@ Laravel is a web application framework with expressive, elegant syntax. We belie
 
 Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
+## Libra Desk operations
+
+Run `npm run build` to compile the application assets; Satoshi weights are hosted locally in `resources/fonts`. Run `php artisan migrate --force` after deployment. Keep Laravel's scheduler running (`php artisan schedule:work` locally, or the standard `schedule:run` cron entry in production) to deliver daily due-date and overdue notifications at 8:00 AM Philippine Time. Run `php artisan storage:link` once to serve profile pictures.
+
 ## Learning Laravel
 
 Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.

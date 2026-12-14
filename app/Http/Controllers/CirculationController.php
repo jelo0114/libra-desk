@@ -9,6 +9,8 @@ use App\Models\BorrowingRequest;
 use App\Models\Fine;
 use App\Models\ReturnRequest;
 use App\Models\User;
+use App\Models\UserSetting;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -193,9 +195,9 @@ class CirculationController extends Controller
         ]);
     }
 
-    public function approveRequest(Request $request, BorrowingRequest $borrowingRequest): RedirectResponse
+    public function approveRequest(Request $request, BorrowingRequest $borrowingRequest, NotificationService $notifications): RedirectResponse
     {
-        DB::transaction(function () use ($request, $borrowingRequest): void {
+        DB::transaction(function () use ($request, $borrowingRequest, $notifications): void {
             $borrower = User::query()
                 ->where('role', User::ROLE_BORROWER)
                 ->lockForUpdate()
@@ -261,6 +263,13 @@ class CirculationController extends Controller
                 'reviewed_by' => $request->user()->getAuthIdentifier(),
                 'reviewed_at' => now(),
             ]);
+            $notifications->send(
+                $borrower,
+                'borrowing',
+                'Borrowing request approved',
+                "Your request for \"{$book->title}\" was approved.",
+                'borrowing-request-approved-'.$lockedRequest->getKey(),
+            );
 
             $this->logActivity(
                 $request,
@@ -272,7 +281,7 @@ class CirculationController extends Controller
         return redirect()->route('admin.requests', [], 303)->with('status', 'Request approved and a copy reserved.');
     }
 
-    public function rejectRequest(Request $request, BorrowingRequest $borrowingRequest): RedirectResponse
+    public function rejectRequest(Request $request, BorrowingRequest $borrowingRequest, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:2000'],
@@ -285,8 +294,8 @@ class CirculationController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($request, $borrowingRequest, $reason): void {
-            User::query()
+        DB::transaction(function () use ($request, $borrowingRequest, $reason, $notifications): void {
+            $borrower = User::query()
                 ->where('role', User::ROLE_BORROWER)
                 ->lockForUpdate()
                 ->findOrFail($borrowingRequest->borrower_id);
@@ -325,6 +334,13 @@ class CirculationController extends Controller
                 'reviewed_by' => $request->user()->getAuthIdentifier(),
                 'reviewed_at' => now(),
             ]);
+            $notifications->send(
+                $borrower,
+                'borrowing',
+                'Borrowing request rejected',
+                "Your borrowing request was rejected. Reason: {$reason}",
+                'borrowing-request-rejected-'.$lockedRequest->getKey(),
+            );
 
             $this->logActivity(
                 $request,
@@ -336,9 +352,9 @@ class CirculationController extends Controller
         return redirect()->route('admin.requests', [], 303)->with('status', 'Request rejected. The borrower will see the reason in My Requests.');
     }
 
-    public function releaseRequest(Request $request, BorrowingRequest $borrowingRequest): RedirectResponse
+    public function releaseRequest(Request $request, BorrowingRequest $borrowingRequest, NotificationService $notifications): RedirectResponse
     {
-        DB::transaction(function () use ($request, $borrowingRequest): void {
+        DB::transaction(function () use ($request, $borrowingRequest, $notifications): void {
             $borrower = User::query()
                 ->where('role', User::ROLE_BORROWER)
                 ->lockForUpdate()
@@ -380,6 +396,13 @@ class CirculationController extends Controller
                 'status' => 'Released',
                 'released_at' => now(),
             ]);
+            $notifications->send(
+                $borrower,
+                'borrowing',
+                'Book ready for pickup',
+                "\"{$book->title}\" has been released for borrowing.",
+                'borrowing-released-'.$lockedRequest->getKey(),
+            );
 
             $this->logActivity(
                 $request,
@@ -391,7 +414,7 @@ class CirculationController extends Controller
         return redirect()->route('admin.requests', [], 303)->with('status', 'Book release confirmed and borrowing transaction created.');
     }
 
-    public function confirmReturn(Request $request, ReturnRequest $returnRequest): RedirectResponse
+    public function confirmReturn(Request $request, ReturnRequest $returnRequest, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate([
             'book_condition' => ['required', Rule::in(['Good Condition', 'Damaged', 'Destroyed'])],
@@ -414,7 +437,7 @@ class CirculationController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($request, $returnRequest, $validated, $condition, $conditionNotes): void {
+        DB::transaction(function () use ($request, $returnRequest, $validated, $condition, $conditionNotes, $notifications): void {
             $lockedReturn = ReturnRequest::query()
                 ->lockForUpdate()
                 ->findOrFail($returnRequest->getKey());
@@ -504,7 +527,8 @@ class CirculationController extends Controller
                     'Overdue',
                     $overdueFee,
                     $overdueDays,
-                    "Overdue by {$overdueDays} days at PHP ".number_format((float) $settings->overdue_rate, 2).' per day.'
+                    "Overdue by {$overdueDays} days at PHP ".number_format((float) $settings->overdue_rate, 2).' per day.',
+                    $notifications,
                 );
             }
 
@@ -514,8 +538,16 @@ class CirculationController extends Controller
                     ? 'Destroyed book: '.$conditionNotes
                     : 'Damaged book: '.$conditionNotes;
 
-                $this->createFineUnlessAssessed($borrowing, $fineType, $damageFee, null, mb_substr($reason, 0, 255));
+                $this->createFineUnlessAssessed($borrowing, $fineType, $damageFee, null, mb_substr($reason, 0, 255), $notifications);
             }
+
+            $notifications->send(
+                User::query()->findOrFail($borrowing->borrower_id),
+                'returns',
+                'Return confirmed',
+                "Your return of \"{$book->title}\" was confirmed.",
+                'return-confirmed-'.$lockedReturn->getKey(),
+            );
 
             $this->logActivity(
                 $request,
@@ -528,7 +560,7 @@ class CirculationController extends Controller
         return redirect()->route('admin.returns', [], 303)->with('status', 'Return confirmed, inventory updated, and applicable fines assessed.');
     }
 
-    public function rejectReturn(Request $request, ReturnRequest $returnRequest): RedirectResponse
+    public function rejectReturn(Request $request, ReturnRequest $returnRequest, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate([
             'reason' => ['required', 'string', 'max:1000'],
@@ -541,7 +573,7 @@ class CirculationController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($request, $returnRequest, $reason): void {
+        DB::transaction(function () use ($request, $returnRequest, $reason, $notifications): void {
             $lockedReturn = ReturnRequest::query()
                 ->lockForUpdate()
                 ->findOrFail($returnRequest->getKey());
@@ -566,6 +598,13 @@ class CirculationController extends Controller
                 'processed_by' => $request->user()->getAuthIdentifier(),
                 'processed_at' => now(),
             ]);
+            $notifications->send(
+                User::query()->findOrFail($borrowing->borrower_id),
+                'returns',
+                'Return request rejected',
+                "Your return request was rejected. Reason: {$reason}",
+                'return-rejected-'.$lockedReturn->getKey(),
+            );
 
             $this->logActivity(
                 $request,
@@ -577,9 +616,9 @@ class CirculationController extends Controller
         return redirect()->route('admin.returns', [], 303)->with('status', 'Return request rejected; the borrowing remains active.');
     }
 
-    public function recordPayment(Request $request, Fine $fine): RedirectResponse
+    public function recordPayment(Request $request, Fine $fine, NotificationService $notifications): RedirectResponse
     {
-        DB::transaction(function () use ($request, $fine): void {
+        DB::transaction(function () use ($request, $fine, $notifications): void {
             $lockedFine = Fine::query()->lockForUpdate()->findOrFail($fine->getKey());
 
             if ($lockedFine->status !== 'Unpaid') {
@@ -593,22 +632,35 @@ class CirculationController extends Controller
                 'paid_at' => now(),
                 'paid_to' => $request->user()->getAuthIdentifier(),
             ]);
+            $notifications->send(
+                User::query()->findOrFail($lockedFine->borrower_id),
+                'fines',
+                'Fine payment recorded',
+                'Your payment of PHP '.number_format((float) $lockedFine->amount, 2).' was recorded.',
+                'fine-paid-'.$lockedFine->getKey(),
+            );
 
             $this->logActivity(
                 $request,
                 'Fine payment recorded',
-                "Recorded payment of PHP ".number_format((float) $lockedFine->amount, 2)." for fine #{$lockedFine->id}."
+                'Recorded payment of PHP '.number_format((float) $lockedFine->amount, 2)." for fine #{$lockedFine->id}."
             );
         }, 3);
 
         return redirect()->route('admin.fines', [], 303)->with('status', 'Fine payment recorded.');
     }
 
-    public function settings(): Response
+    public function settings(Request $request): Response
     {
         return Inertia::render('Admin/Settings', [
             'settings' => $this->settingsProps(),
+            ...$this->accountSettingsProps($request->user()),
         ]);
+    }
+
+    public function borrowerSettings(Request $request): Response
+    {
+        return Inertia::render('Borrower/Settings', $this->accountSettingsProps($request->user()));
     }
 
     public function updateSettings(Request $request): RedirectResponse
@@ -621,6 +673,15 @@ class CirculationController extends Controller
 
         DB::transaction(function () use ($request, $validated): void {
             $settings = $this->lockedSettings();
+
+            $changed = (int) $settings->borrowing_limit !== (int) $validated['borrowing_limit']
+                || (int) $settings->borrowing_days !== (int) $validated['borrowing_days']
+                || (float) $settings->overdue_rate !== (float) $validated['overdue_rate'];
+
+            if (! $changed) {
+                return;
+            }
+
             DB::table('circulation_settings')
                 ->where('id', 1)
                 ->update([
@@ -666,6 +727,24 @@ class CirculationController extends Controller
         ];
     }
 
+    private function accountSettingsProps(User $user): array
+    {
+        $settings = UserSetting::query()->find($user->getKey());
+
+        return [
+            'accountSettings' => [
+                'compactLayout' => (bool) ($settings?->account_preferences['compact_layout'] ?? false),
+            ],
+            'notificationPreferences' => array_merge([
+                'borrowing' => true,
+                'returns' => true,
+                'reminders' => true,
+                'fines' => true,
+                'account' => true,
+            ], $settings?->notification_preferences ?? []),
+        ];
+    }
+
     private function lockedSettings(): object
     {
         $settings = DB::table('circulation_settings')
@@ -686,6 +765,7 @@ class CirculationController extends Controller
         float $amount,
         ?int $overdueDays,
         string $reason,
+        NotificationService $notifications,
     ): void {
         $alreadyAssessed = Fine::query()
             ->where('borrowing_id', $borrowing->getKey())
@@ -696,7 +776,7 @@ class CirculationController extends Controller
             return;
         }
 
-        Fine::query()->create([
+        $fine = Fine::query()->create([
             'borrowing_id' => $borrowing->getKey(),
             'borrower_id' => $borrowing->borrower_id,
             'fine_type' => $fineType,
@@ -705,6 +785,13 @@ class CirculationController extends Controller
             'overdue_days' => $overdueDays,
             'status' => 'Unpaid',
         ]);
+        $notifications->send(
+            User::query()->findOrFail($borrowing->borrower_id),
+            'fines',
+            'Fine assessed',
+            'A fine of PHP '.number_format($amount, 2).' was assessed. '.$reason,
+            'fine-assessed-'.$fine->getKey(),
+        );
     }
 
     private function logActivity(Request $request, string $action, string $description): void

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\BorrowerRegisterRequest;
+use App\Models\ActivityLog;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
@@ -58,6 +59,12 @@ class BorrowerRegistrationController extends Controller
             $borrower->borrower_id = $borrowerId;
             $borrower->status = 'Active';
             $borrower->save();
+            ActivityLog::query()->create([
+                'user_id' => $borrower->getKey(),
+                'action' => 'Borrower account registered',
+                'description' => "Created borrower account {$borrower->borrower_id}.",
+                'created_at' => now(),
+            ]);
         }, 3);
 
         return redirect()

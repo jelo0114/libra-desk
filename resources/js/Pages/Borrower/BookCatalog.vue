@@ -34,6 +34,7 @@ const filteredBooks = computed(() => {
         const matchesSearch = !query
             || book.title.toLowerCase().includes(query)
             || book.author.toLowerCase().includes(query)
+            || (book.bookCode || '').toLowerCase().includes(query)
             || (book.isbn || '').toLowerCase().includes(query);
         const matchesCategory = selectedCategory.value === 'All' || book.category === selectedCategory.value;
 
@@ -89,7 +90,7 @@ useInertiaPolling(['books', 'categories', 'settings', 'borrowingCount', 'activeB
             <div class="flex flex-col gap-3 sm:flex-row">
                 <div class="relative flex-1">
                     <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                    <input v-model="search" type="search" placeholder="Search title, author, or ISBN..." class="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-9 pr-3 text-sm" />
+                    <input v-model="search" type="search" placeholder="Search title, author, ISBN, or book ID..." class="w-full rounded-xl border border-stone-200 bg-white py-2.5 pl-9 pr-3 text-sm" />
                 </div>
                 <select v-model="selectedCategory" aria-label="Filter by category" class="rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-sm">
                     <option value="All">All Categories</option>
@@ -121,6 +122,7 @@ useInertiaPolling(['books', 'categories', 'settings', 'borrowingCount', 'activeB
                             <StatusBadge :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" />
                         </div>
                         <p class="text-xs text-gray-500">by {{ book.author }}</p>
+                        <p class="font-mono text-[11px] text-gray-500">{{ book.bookCode }}</p>
                         <div class="flex items-center justify-between pt-1 text-xs text-gray-500">
                             <span>{{ book.category }}</span>
                             <span>{{ book.availableCopies }} / {{ book.totalCopies }} available</span>
@@ -140,7 +142,10 @@ useInertiaPolling(['books', 'categories', 'settings', 'borrowingCount', 'activeB
                                 <div class="flex items-center gap-3">
                                     <img v-if="book.coverImageUrl" :src="book.coverImageUrl" :alt="`${book.title} cover`" class="h-12 w-9 rounded object-cover" />
                                     <BookOpen v-else class="h-5 w-5 text-[#40916C]" />
-                                    <span class="font-medium">{{ book.title }}</span>
+                                    <span>
+                                        <span class="block font-medium">{{ book.title }}</span>
+                                        <span class="block font-mono text-[11px] text-gray-500">{{ book.bookCode }}</span>
+                                    </span>
                                 </div>
                             </td>
                             <td class="px-4 py-3 text-gray-600">{{ book.author }}</td>

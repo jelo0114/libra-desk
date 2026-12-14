@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\User;
+use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -53,7 +55,7 @@ class AdminBorrowerController extends Controller
         ]);
     }
 
-    public function update(Request $request, User $user): RedirectResponse
+    public function update(Request $request, User $user, NotificationService $notifications): RedirectResponse
     {
         $this->ensureBorrower($user);
         $request->merge([
@@ -80,7 +82,7 @@ class AdminBorrowerController extends Controller
             ? trim($validated['phone'])
             : null;
 
-        DB::transaction(function () use ($request, $user, $validated): void {
+        DB::transaction(function () use ($request, $user, $validated, $notifications): void {
             $borrower = User::query()
                 ->where('role', User::ROLE_BORROWER)
                 ->lockForUpdate()
@@ -89,19 +91,28 @@ class AdminBorrowerController extends Controller
             $borrower->name = $validated['name'];
             $borrower->username = $validated['username'];
             $borrower->phone = $validated['phone'];
-            $borrower->save();
+            if ($borrower->isDirty()) {
+                $borrower->save();
+                $notifications->send(
+                    $borrower,
+                    'account',
+                    'Account details updated',
+                    'An administrator updated your account details.',
+                    'borrower-profile-updated-'.$borrower->getKey().'-'.Str::uuid(),
+                );
 
-            $this->logActivity(
-                $request,
-                'Borrower updated',
-                "Updated account details for borrower {$borrower->borrower_id}."
-            );
+                $this->logActivity(
+                    $request,
+                    'Borrower updated',
+                    "Updated account details for borrower {$borrower->borrower_id}."
+                );
+            }
         }, 3);
 
         return redirect()->route('admin.borrowers', [], 303)->with('status', 'Borrower details updated.');
     }
 
-    public function updateStatus(Request $request, User $user): RedirectResponse
+    public function updateStatus(Request $request, User $user, NotificationService $notifications): RedirectResponse
     {
         $this->ensureBorrower($user);
 
@@ -109,20 +120,30 @@ class AdminBorrowerController extends Controller
             'status' => ['required', Rule::in(['Active', 'Inactive'])],
         ]);
 
-        DB::transaction(function () use ($request, $user, $validated): void {
+        DB::transaction(function () use ($request, $user, $validated, $notifications): void {
             $borrower = User::query()
                 ->where('role', User::ROLE_BORROWER)
                 ->lockForUpdate()
                 ->findOrFail($user->getKey());
 
-            $borrower->status = $validated['status'];
-            $borrower->save();
+            $changed = $borrower->status !== $validated['status'];
+            if ($changed) {
+                $borrower->status = $validated['status'];
+                $borrower->save();
+                $notifications->send(
+                    $borrower,
+                    'account',
+                    'Account status updated',
+                    "An administrator set your account status to {$validated['status']}.",
+                    'borrower-status-'.$borrower->getKey().'-'.Str::uuid(),
+                );
 
-            $this->logActivity(
-                $request,
-                $validated['status'] === 'Active' ? 'Borrower activated' : 'Borrower deactivated',
-                "Set borrower {$borrower->borrower_id} status to {$validated['status']}."
-            );
+                $this->logActivity(
+                    $request,
+                    $validated['status'] === 'Active' ? 'Borrower activated' : 'Borrower deactivated',
+                    "Set borrower {$borrower->borrower_id} status to {$validated['status']}."
+                );
+            }
         }, 3);
 
         return redirect()->route('admin.borrowers', [], 303)->with('status', 'Borrower status updated.');

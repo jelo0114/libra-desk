@@ -14,6 +14,7 @@ import {
     LogOut,
     Menu,
     Receipt,
+    Settings,
     Undo2,
     User,
     X,
@@ -35,7 +36,12 @@ const { state, toasts, unreadNotificationsCount } = useBorrowerPrototype();
 
 const sidebarOpen = ref(false);
 const profileDropdownOpen = ref(false);
-const notificationCount = computed(() => props.prototypeMode ? unreadNotificationsCount.value : 0);
+const notificationCount = computed(() =>
+    props.prototypeMode ? unreadNotificationsCount.value : (page.props.unreadNotificationsCount ?? 0)
+);
+const compactLayout = computed(() =>
+    page.props.userSettings?.accountPreferences?.compact_layout === true
+);
 const visibleToasts = computed(() => props.prototypeMode ? toasts : []);
 
 const basePrefix = computed(() =>
@@ -71,6 +77,7 @@ const navGroups = computed(() => [
                 icon: Bell,
                 badge: notificationCount.value,
             },
+            { name: 'Settings', href: `${basePrefix.value}/settings`, icon: Settings },
             { name: 'Profile', href: `${basePrefix.value}/profile`, icon: User },
         ],
     },
@@ -222,7 +229,8 @@ const logout = () => {
                                 @click="profileDropdownOpen = !profileDropdownOpen"
                                 class="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white py-1.5 pl-1.5 pr-3 hover:border-[#40916C] transition-colors"
                             >
-                                <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B4332] text-xs font-bold text-[#D8F3DC]">
+                                <img v-if="page.props.auth?.user?.profilePhotoUrl" :src="page.props.auth.user.profilePhotoUrl" alt="" class="h-7 w-7 rounded-lg object-cover" />
+                                <div v-else class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B4332] text-xs font-bold text-[#D8F3DC]">
                                     {{ initials }}
                                 </div>
                                 <span class="hidden sm:inline text-xs font-semibold text-[#1F2937]">
@@ -258,7 +266,7 @@ const logout = () => {
             </header>
 
             <!-- Page Body -->
-            <main class="flex-1 p-4 sm:p-6 lg:p-8">
+            <main :class="['flex-1', compactLayout ? 'p-3 sm:p-4 lg:p-5' : 'p-4 sm:p-6 lg:p-8']">
                 <div class="w-full">
                     <slot />
                 </div>

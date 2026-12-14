@@ -6,6 +6,8 @@ import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 
 const props = defineProps({
     settings: { type: Object, required: true },
+    accountSettings: { type: Object, required: true },
+    notificationPreferences: { type: Object, required: true },
 });
 
 const page = usePage();
@@ -15,6 +17,17 @@ const form = useForm({
     overdue_rate: props.settings.overdueRate,
 });
 const saveConfirm = ref(false);
+const accountForm = useForm({
+    compact_layout: props.accountSettings.compactLayout,
+    notifications: { ...props.notificationPreferences },
+});
+const notificationLabels = {
+    borrowing: 'Borrowing approvals and rejections',
+    returns: 'Return confirmations and rejections',
+    reminders: 'Due-date reminders and overdue notices',
+    fines: 'Fine assessments and payment updates',
+    account: 'Account and profile updates',
+};
 
 const saveSettings = () => {
     form.put('/admin_dashboard/settings', {
@@ -24,6 +37,8 @@ const saveSettings = () => {
         },
     });
 };
+
+const saveAccountSettings = () => accountForm.put('/admin_dashboard/account-settings', { preserveScroll: true });
 </script>
 
 <template>
@@ -38,6 +53,31 @@ const saveSettings = () => {
             >
                 {{ page.props.flash.status }}
             </div>
+
+            <section class="space-y-5 rounded-2xl border border-stone-200/80 bg-white p-5 shadow-xs sm:p-6">
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">Account Preferences</p>
+                    <h2 class="mt-1 font-serif text-lg font-semibold text-[#1B4332]">Personal Settings</h2>
+                </div>
+                <form @submit.prevent="saveAccountSettings" class="space-y-4">
+                    <label class="flex items-center gap-3 text-sm">
+                        <input v-model="accountForm.compact_layout" type="checkbox" class="rounded border-stone-300 text-[#1B4332] focus:ring-[#40916C]" />
+                        <span>Use compact page spacing</span>
+                    </label>
+                    <fieldset class="space-y-3">
+                        <legend class="text-xs font-semibold uppercase tracking-wide text-gray-500">Notification Preferences</legend>
+                        <label v-for="(label, key) in notificationLabels" :key="key" class="flex items-center gap-3 text-sm">
+                            <input v-model="accountForm.notifications[key]" type="checkbox" class="rounded border-stone-300 text-[#1B4332] focus:ring-[#40916C]" />
+                            <span>{{ label }}</span>
+                        </label>
+                    </fieldset>
+                    <div class="flex justify-end border-t border-stone-100 pt-4">
+                        <button :disabled="accountForm.processing" type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
+                            Save Preferences
+                        </button>
+                    </div>
+                </form>
+            </section>
 
             <section class="space-y-5 rounded-2xl border border-stone-200/80 bg-white p-5 shadow-xs sm:p-6">
                 <div>

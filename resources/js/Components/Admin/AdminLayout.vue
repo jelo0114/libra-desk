@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import LibraLogo from '@/Components/LibraLogo.vue';
 import { dismissToast, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
@@ -43,7 +43,12 @@ const isPrototypePage = computed(
 );
 const toasts = computed(() => isPrototypePage.value ? adminPrototype.toasts.value : []);
 const adminUnreadCount = computed(() =>
-    isPrototypePage.value ? adminPrototype.adminUnreadCount.value : 0
+    isPrototypePage.value
+        ? adminPrototype.adminUnreadCount.value
+        : (page.props.unreadNotificationsCount ?? 0)
+);
+const compactLayout = computed(() =>
+    page.props.userSettings?.accountPreferences?.compact_layout === true
 );
 const pendingRequestsCount = computed(() =>
     page.props.summary?.pendingBorrowingRequests
@@ -63,11 +68,30 @@ const basePrefix = computed(() =>
         : '/admin_dashboard'
 );
 
-const todayFormatted = new Date().toLocaleDateString('en-US', {
-    weekday: 'short',
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
+const formatPhtNow = () =>
+    new Intl.DateTimeFormat('en-PH', {
+        timeZone: 'Asia/Manila',
+        weekday: 'short',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+    }).format(new Date()) + ' PHT';
+
+const todayFormatted = ref(formatPhtNow());
+let clockTimer = null;
+
+onMounted(() => {
+    clockTimer = setInterval(() => {
+        todayFormatted.value = formatPhtNow();
+    }, 1000);
+});
+
+onUnmounted(() => {
+    if (clockTimer) clearInterval(clockTimer);
 });
 
 const navGroups = computed(() => [
@@ -269,7 +293,8 @@ const logout = () => {
                                 @click="profileDropdownOpen = !profileDropdownOpen"
                                 class="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white py-1.5 pl-1.5 pr-3 hover:border-[#40916C] transition-colors"
                             >
-                                <div class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B4332] text-xs font-bold text-[#D8F3DC]">
+                                <img v-if="page.props.auth?.user?.profilePhotoUrl" :src="page.props.auth.user.profilePhotoUrl" alt="" class="h-7 w-7 rounded-lg object-cover" />
+                                <div v-else class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B4332] text-xs font-bold text-[#D8F3DC]">
                                     {{ initials }}
                                 </div>
                                 <span class="hidden sm:inline text-xs font-semibold text-[#1F2937]">
@@ -312,7 +337,7 @@ const logout = () => {
                 </div>
             </header>
 
-            <main class="flex-1 p-4 sm:p-6 lg:p-8">
+            <main :class="['flex-1', compactLayout ? 'p-3 sm:p-4 lg:p-5' : 'p-4 sm:p-6 lg:p-8']">
                 <div class="w-full">
                     <slot />
                 </div>

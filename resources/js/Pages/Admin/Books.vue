@@ -44,6 +44,11 @@ const pageNum = ref(1);
 const perPage = 5;
 const formOpen = ref(false);
 const editingBook = ref(null);
+const formMode = ref('new');
+const existingBook = ref(null);
+const isbnLookupLoading = ref(false);
+const isbnLookupMessage = ref('');
+const isbnLookupError = ref('');
 const viewBook = ref(null);
 const deleteTarget = ref(null);
 const repairTarget = ref(null);
@@ -54,6 +59,8 @@ const coverPreview = ref(null);
 const coverFileInput = ref(null);
 
 const form = reactive({
+    book_code: '',
+    book_mode: 'new',
     isbn: '',
     title: '',
     author: '',
@@ -73,6 +80,7 @@ const filteredBooks = computed(() => {
             const matchesQuery = !query
                 || book.title.toLowerCase().includes(query)
                 || book.author.toLowerCase().includes(query)
+                || (book.bookCode || '').toLowerCase().includes(query)
                 || (book.isbn || '').toLowerCase().includes(query);
             const matchesCategory = categoryFilter.value === 'All'
                 || String(book.categoryId) === String(categoryFilter.value);
@@ -107,6 +115,8 @@ watch(viewMode, (mode) => {
 
 const resetForm = () => {
     Object.assign(form, {
+        book_code: '',
+        book_mode: 'new',
         isbn: '',
         title: '',
         author: '',
@@ -132,19 +142,36 @@ const closeForm = () => {
     formOpen.value = false;
 };
 
-const openAdd = () => {
+const generateBookCode = () => {
+    const uuid = globalThis.crypto?.randomUUID?.()
+        || Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+
+    return `LD-BK-${uuid.replace(/-/g, '').toUpperCase()}`;
+};
+
+const openAdd = (mode = 'new') => {
     editingBook.value = null;
+    formMode.value = mode;
+    existingBook.value = null;
     formError.value = '';
+    isbnLookupMessage.value = '';
+    isbnLookupError.value = '';
     closeForm();
     resetForm();
+    form.book_mode = mode;
+    form.book_code = generateBookCode();
     formOpen.value = true;
 };
 
 const openEdit = (book) => {
     closeForm();
     editingBook.value = book;
+    formMode.value = 'edit';
+    existingBook.value = null;
     formError.value = '';
     Object.assign(form, {
+        book_code: book.bookCode,
+        book_mode: 'edit',
         isbn: book.isbn || '',
         title: book.title,
         author: book.author,
@@ -157,6 +184,83 @@ const openEdit = (book) => {
     });
     coverPreview.value = book.coverImageUrl;
     formOpen.value = true;
+};
+
+const handleIsbnInput = () => {
+    existingBook.value = null;
+    isbnLookupMessage.value = '';
+    isbnLookupError.value = '';
+    if (formMode.value === 'existing') {
+        form.book_code = generateBookCode();
+    }
+};
+
+const changeExistingIsbn = () => {
+    existingBook.value = null;
+    form.book_code = generateBookCode();
+    form.isbn = '';
+    form.title = '';
+    form.author = '';
+    form.category_id = props.categories[0]?.id || '';
+    form.description = '';
+    form.publication_year = '';
+    form.total_copies = 1;
+    form.replacement_cost = 0;
+    form.cover_image = null;
+    coverPreview.value = null;
+    isbnLookupMessage.value = '';
+    isbnLookupError.value = '';
+};
+
+const lookupExistingIsbn = async () => {
+    isbnLookupError.value = '';
+    isbnLookupMessage.value = '';
+
+    if (form.isbn.trim() === '') {
+        isbnLookupError.value = 'Enter an ISBN to look up.';
+        return;
+    }
+
+    isbnLookupLoading.value = true;
+    try {
+        const response = await fetch(`/admin_dashboard/books/isbn?isbn=${encodeURIComponent(form.isbn)}`, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
+        const result = await response.json();
+
+        if (!response.ok) {
+            isbnLookupError.value = Object.values(result.errors || {}).flat()[0] || 'Unable to look up this ISBN.';
+            return;
+        }
+
+        if (!result.exists) {
+            existingBook.value = null;
+            form.book_code = generateBookCode();
+            isbnLookupMessage.value = 'No matching ISBN found. Complete the details to register this book.';
+            return;
+        }
+
+        existingBook.value = result.book;
+        Object.assign(form, {
+            book_code: result.book.bookCode,
+            isbn: result.book.isbn,
+            title: result.book.title,
+            author: result.book.author,
+            category_id: result.book.categoryId,
+            description: result.book.description || '',
+            publication_year: result.book.publicationYear || '',
+            total_copies: 1,
+            replacement_cost: result.book.replacementCost,
+            cover_image: null,
+        });
+        coverPreview.value = result.book.coverImageUrl;
+        isbnLookupMessage.value = 'Existing book found. Added copies will update its inventory without creating a duplicate.';
+    } catch {
+        isbnLookupError.value = 'The ISBN lookup failed. Check your connection and try again.';
+    } finally {
+        isbnLookupLoading.value = false;
+    }
 };
 
 const handleCoverUpload = (event) => {
@@ -193,6 +297,7 @@ const saveBook = () => {
     formError.value = '';
     const data = {
         ...form,
+        ...(editingBook.value ? {} : { book_mode: formMode.value }),
         category_id: Number(form.category_id),
         isbn: form.isbn.trim() || null,
         description: form.description.trim() || null,
@@ -276,7 +381,7 @@ const confirmRepair = () => {
                 <div class="flex flex-1 flex-wrap items-center gap-2.5">
                     <div class="relative flex-1 min-w-48">
                         <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                        <input v-model="search" type="text" placeholder="Search title, author, ISBN..." class="w-full rounded-xl border border-stone-200 pl-9 pr-3 py-2 text-sm focus:border-[#40916C] focus:outline-none" />
+                        <input v-model="search" type="text" placeholder="Search title, author, ISBN, or book ID..." class="w-full rounded-xl border border-stone-200 pl-9 pr-3 py-2 text-sm focus:border-[#40916C] focus:outline-none" />
                     </div>
                     <select v-model="categoryFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
                             <option value="All">All Categories</option>
@@ -297,9 +402,14 @@ const confirmRepair = () => {
                     </button>
                 </div>
 
-                <button type="button" @click="openAdd" :disabled="props.categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50">
-                    <Plus class="h-4 w-4" /> Add Book
-                </button>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" @click="openAdd('new')" :disabled="props.categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50">
+                        <Plus class="h-4 w-4" /> Add Book
+                    </button>
+                    <button type="button" @click="openAdd('existing')" :disabled="props.categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl border border-[#1B4332] bg-white px-4 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#F8F5EE] disabled:cursor-not-allowed disabled:opacity-50">
+                        <Plus class="h-4 w-4" /> Add Existing Book
+                    </button>
+                </div>
             </div>
             <p v-if="props.categories.length === 0" class="text-sm text-amber-800">
                 Add a category before adding books.
@@ -311,7 +421,7 @@ const confirmRepair = () => {
                 <table class="w-full text-left text-sm">
                     <thead class="border-b border-stone-100 bg-[#F8F5EE]/70 text-xs font-semibold uppercase text-gray-500">
                         <tr>
-                            <th class="px-4 py-3">ID</th>
+                            <th class="px-4 py-3">Book Identifier</th>
                             <th class="px-4 py-3">ISBN</th>
                             <th class="px-4 py-3">Title & Author</th>
                             <th class="px-4 py-3">Category</th>
@@ -323,7 +433,7 @@ const confirmRepair = () => {
                     </thead>
                     <tbody class="divide-y divide-stone-100">
                         <tr v-for="book in paginatedBooks" :key="book.id" class="hover:bg-[#F8F5EE]/40">
-                            <td class="px-4 py-3 font-mono text-xs">#{{ book.id }}</td>
+                            <td class="px-4 py-3 font-mono text-xs">{{ book.bookCode }}</td>
                             <td class="px-4 py-3 text-xs text-gray-500">{{ book.isbn }}</td>
                             <td class="px-4 py-3">
                                 <p class="font-medium text-[#1F2937]">{{ book.title }}</p>
@@ -399,6 +509,7 @@ const confirmRepair = () => {
                             <StatusBadge class="shrink-0" :status="book.availableCopies > 0 ? 'Available' : 'Unavailable'" />
                         </div>
                         <p class="mt-3 text-xs text-gray-600">ISBN: {{ book.isbn || 'Not provided' }}</p>
+                        <p class="mt-1 font-mono text-[11px] text-gray-500">{{ book.bookCode }}</p>
                         <p class="mt-1 text-xs font-medium text-[#1B4332]">{{ book.availableCopies }}/{{ book.totalCopies }} copies available</p>
                         <p class="mt-1 text-xs text-gray-500">Damaged {{ book.damagedCopies }} · Destroyed {{ book.destroyedCopies }}</p>
                         <div class="mt-auto flex justify-end gap-1 border-t border-stone-100 pt-3">
@@ -451,40 +562,56 @@ const confirmRepair = () => {
         <div v-if="formOpen" class="fixed inset-0 z-50 overflow-y-auto bg-black/40 p-4">
             <form class="mx-auto my-8 w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl sm:p-6" @submit.prevent="saveBook">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="font-serif text-lg font-semibold">{{ editingBook ? 'Edit Book' : 'Add New Book' }}</h3>
+                    <h3 class="font-serif text-lg font-semibold">
+                        {{ editingBook ? 'Edit Book' : (formMode === 'existing' ? 'Add Existing Book' : 'Add New Book') }}
+                    </h3>
                     <button type="button" aria-label="Close book form" @click="closeForm"><X class="h-4 w-4 text-gray-400" /></button>
                 </div>
                 <p v-if="formError" class="mb-3 text-xs font-medium text-red-600">{{ formError }}</p>
+                <p v-if="isbnLookupError" role="alert" class="mb-3 text-xs font-medium text-red-600">{{ isbnLookupError }}</p>
+                <p v-if="isbnLookupMessage" role="status" class="mb-3 rounded-lg bg-[#D8F3DC]/50 px-3 py-2 text-xs text-[#1B4332]">{{ isbnLookupMessage }}</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div class="sm:col-span-2">
+                        <label for="book-code" class="mb-1 block font-medium">Generated Book Identifier</label>
+                        <input id="book-code" v-model="form.book_code" readonly class="w-full cursor-not-allowed rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 font-mono text-xs text-gray-600" />
+                    </div>
                     <div>
                         <label for="book-isbn" class="mb-1 block font-medium">ISBN</label>
-                        <input id="book-isbn" v-model="form.isbn" maxlength="20" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <div class="flex gap-2">
+                            <input id="book-isbn" v-model="form.isbn" maxlength="20" :readonly="!!existingBook" @input="handleIsbnInput" class="min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
+                            <button v-if="formMode === 'existing' && !existingBook" type="button" :disabled="isbnLookupLoading" @click="lookupExistingIsbn" class="shrink-0 rounded-xl border border-stone-200 px-3 py-2 font-semibold text-[#1B4332] disabled:opacity-50">
+                                {{ isbnLookupLoading ? 'Checking…' : 'Look Up' }}
+                            </button>
+                            <button v-if="existingBook" type="button" @click="changeExistingIsbn" class="shrink-0 rounded-xl border border-stone-200 px-3 py-2 font-semibold text-[#1B4332]">
+                                Change ISBN
+                            </button>
+                        </div>
                     </div>
                     <div>
                         <label for="book-title" class="mb-1 block font-medium">Book Title *</label>
-                        <input id="book-title" v-model="form.title" required maxlength="255" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <input id="book-title" v-model="form.title" required maxlength="255" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
                     </div>
                     <div>
                         <label for="book-author" class="mb-1 block font-medium">Author *</label>
-                        <input id="book-author" v-model="form.author" required maxlength="255" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <input id="book-author" v-model="form.author" required maxlength="255" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
                     </div>
                     <div>
                         <label for="book-category" class="mb-1 block font-medium">Category *</label>
-                        <select id="book-category" v-model="form.category_id" required class="w-full rounded-xl border border-stone-200 px-3 py-2">
+                        <select id="book-category" v-model="form.category_id" required :disabled="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 disabled:bg-stone-50">
                             <option v-for="category in props.categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                         </select>
                     </div>
                     <div>
                         <label for="publication-year" class="mb-1 block font-medium">Publication Year</label>
-                        <input id="publication-year" v-model="form.publication_year" type="number" min="1901" max="2155" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <input id="publication-year" v-model="form.publication_year" type="number" min="1901" max="2155" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
                     </div>
                     <div>
-                        <label for="total-copies" class="mb-1 block font-medium">Total Copies *</label>
+                        <label for="total-copies" class="mb-1 block font-medium">{{ existingBook ? 'Additional Copies *' : 'Total Copies *' }}</label>
                         <input id="total-copies" v-model="form.total_copies" type="number" :min="editingBook ? 0 : 1" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
                     </div>
                     <div>
                         <label for="replacement-cost" class="mb-1 block font-medium">Replacement Cost (PHP) *</label>
-                        <input id="replacement-cost" v-model="form.replacement_cost" type="number" min="0" max="99999999.99" step="0.01" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <input id="replacement-cost" v-model="form.replacement_cost" type="number" min="0" max="99999999.99" step="0.01" required :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
                     </div>
                     <div class="sm:col-span-2">
                         <label for="cover-image" class="mb-1 block font-medium">Upload Cover Image</label>
@@ -494,6 +621,7 @@ const confirmRepair = () => {
                             type="file"
                             accept="image/jpeg,image/png,image/webp"
                             @change="handleCoverUpload"
+                            :disabled="!!existingBook"
                             class="block w-full rounded-xl border border-stone-200 px-3 py-2 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-[#D8F3DC] file:px-3 file:py-1.5 file:font-semibold file:text-[#1B4332]"
                         />
                         <p class="mt-1 text-[11px] text-gray-500">JPG, PNG, or WebP. Maximum file size: 5 MB.</p>
@@ -511,12 +639,14 @@ const confirmRepair = () => {
                     </div>
                     <div class="sm:col-span-2">
                         <label for="book-description" class="mb-1 block font-medium">Description</label>
-                        <textarea id="book-description" v-model="form.description" rows="3" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <textarea id="book-description" v-model="form.description" rows="3" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
                     </div>
                 </div>
                 <div class="mt-5 flex justify-end gap-2">
                     <button type="button" @click="closeForm" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold">Cancel</button>
-                    <button type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C]">Save Book</button>
+                    <button type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C]">
+                        {{ existingBook ? 'Add Copies' : (editingBook ? 'Save Changes' : 'Save Book') }}
+                    </button>
                 </div>
             </form>
         </div>
@@ -582,8 +712,8 @@ const confirmRepair = () => {
                                 <dd class="mt-1 text-sm font-medium text-[#1F2937]">₱{{ Number(viewBook.replacementCost).toFixed(2) }}</dd>
                             </div>
                             <div class="rounded-xl border border-stone-100 bg-[#F8F5EE]/60 p-3">
-                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Book ID</dt>
-                                <dd class="mt-1 text-sm font-medium text-[#1F2937]">#{{ viewBook.id }}</dd>
+                                <dt class="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Book Identifier</dt>
+                                <dd class="mt-1 break-all font-mono text-sm font-medium text-[#1F2937]">{{ viewBook.bookCode }}</dd>
                             </div>
                         </dl>
 

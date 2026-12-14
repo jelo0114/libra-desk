@@ -9,6 +9,7 @@ use App\Models\BorrowingRequest;
 use App\Models\Category;
 use App\Models\ReturnRequest;
 use App\Models\User;
+use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,7 @@ class BorrowerCirculationController extends Controller
             ->get()
             ->map(fn (Book $book): array => [
                 'id' => (int) $book->id,
+                'bookCode' => $book->book_code,
                 'title' => $book->title,
                 'author' => $book->author,
                 'isbn' => $book->isbn,
@@ -205,14 +207,14 @@ class BorrowerCirculationController extends Controller
         ]);
     }
 
-    public function storeRequest(Request $request): RedirectResponse
+    public function storeRequest(Request $request, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate([
             'book_id' => ['required', 'integer', 'exists:books,id'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        DB::transaction(function () use ($request, $validated): void {
+        DB::transaction(function () use ($request, $validated, $notifications): void {
             $borrower = User::query()->lockForUpdate()->findOrFail($request->user()->getAuthIdentifier());
 
             if ($borrower->role !== User::ROLE_BORROWER || $borrower->status !== 'Active') {
@@ -263,6 +265,12 @@ class BorrowerCirculationController extends Controller
                 'status' => 'Pending',
                 'notes' => $validated['notes'] ?? null,
             ]);
+            $notifications->sendToAdmins(
+                'borrowing',
+                'New borrowing request',
+                "{$borrower->name} requested \"{$book->title}\".",
+                'borrowing-request-created-'.$borrowingRequest->getKey(),
+            );
 
             $this->logActivity(
                 $borrower->getKey(),
@@ -319,14 +327,14 @@ class BorrowerCirculationController extends Controller
         return redirect()->route('borrower.requests', [], 303)->with('status', 'Borrowing request cancelled.');
     }
 
-    public function storeReturnRequest(Request $request): RedirectResponse
+    public function storeReturnRequest(Request $request, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate([
             'borrowing_id' => ['required', 'integer', 'exists:borrowings,id'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        DB::transaction(function () use ($request, $validated): void {
+        DB::transaction(function () use ($request, $validated, $notifications): void {
             $borrower = User::query()->lockForUpdate()->findOrFail($request->user()->getAuthIdentifier());
 
             if ($borrower->role !== User::ROLE_BORROWER || $borrower->status !== 'Active') {
@@ -363,6 +371,12 @@ class BorrowerCirculationController extends Controller
                 'status' => 'Pending',
                 'notes' => $validated['notes'] ?? null,
             ]);
+            $notifications->sendToAdmins(
+                'returns',
+                'New return request',
+                "{$borrower->name} submitted a return request for \"{$borrowing->book->title}\".",
+                'return-request-created-'.$returnRequest->getKey(),
+            );
 
             $this->logActivity(
                 $borrower->getKey(),
