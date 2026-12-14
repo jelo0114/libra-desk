@@ -16,6 +16,28 @@ const form = useForm({
 });
 
 const submit = () => {
+    form.clearErrors();
+    if (form.name.trim().length < 2) {
+        form.setError('name', 'Enter your full name (at least 2 characters).');
+        return;
+    }
+    if (!/^[a-zA-Z0-9._-]{3,50}$/.test(form.username.trim())) {
+        form.setError('username', 'Username must be 3-50 characters using letters, numbers, dots, underscores, or hyphens.');
+        return;
+    }
+    if (form.access_code.length < 8) {
+        form.setError('access_code', 'Access code must contain at least 8 characters.');
+        return;
+    }
+    if (form.access_code !== form.access_code_confirmation) {
+        form.setError('access_code_confirmation', 'Access code and confirmation do not match.');
+        return;
+    }
+    if (!form.terms) {
+        form.setError('terms', 'You must accept the Terms and Conditions to create an account.');
+        return;
+    }
+
     form.post('/register', {
         onFinish: () => form.reset('access_code', 'access_code_confirmation'),
     });
@@ -167,7 +189,7 @@ const submit = () => {
         <!-- Back to Login -->
         <div class="mt-6 border-t border-stone-100 pt-5 text-center">
             <Link
-                href="/borrower/login"
+                href="/login"
                 class="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1B4332] hover:text-[#40916C] transition-colors"
             >
                 <ArrowLeft class="h-4 w-4" />

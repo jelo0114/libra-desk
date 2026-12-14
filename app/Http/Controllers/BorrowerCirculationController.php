@@ -7,9 +7,11 @@ use App\Models\Book;
 use App\Models\Borrowing;
 use App\Models\BorrowingRequest;
 use App\Models\Category;
+use App\Models\Fine;
 use App\Models\ReturnRequest;
 use App\Models\User;
 use App\Services\NotificationService;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -171,23 +173,32 @@ class BorrowerCirculationController extends Controller
     public function fines(Request $request): Response
     {
         $userId = $request->user()->getAuthIdentifier();
-        $fines = DB::table('fines_management_list')
-            ->where('userId', $userId)
-            ->orderByDesc('id')
+        $fines = Fine::query()
+            ->with('borrowing.book:id,title,isbn')
+            ->where('borrower_id', $userId)
+            ->latest('created_at')
             ->get()
-            ->map(fn (object $fine): array => [
-                'id' => (int) $fine->id,
-                'fineId' => $fine->fineId,
-                'borrowingId' => (int) $fine->borrowingId,
-                'bookTitle' => $fine->bookTitle,
-                'fineType' => $fine->fineType ?? 'Unspecified',
-                'reason' => $fine->reason,
-                'overdueDays' => $fine->overdueDays === null ? null : (int) $fine->overdueDays,
-                'amount' => (float) $fine->amount,
-                'status' => $fine->status,
-                'assessedDate' => $fine->assessedDate,
-                'paidDate' => $fine->paidDate,
-            ])
+            ->map(function (Fine $fine): array {
+                $assessedAt = $fine->created_at?->timezone('Asia/Manila');
+                $paidAt = $fine->paid_at?->timezone('Asia/Manila');
+
+                return [
+                    'id' => (int) $fine->getKey(),
+                    'fineId' => 'FINE-'.$fine->getKey(),
+                    'borrowingId' => (int) $fine->borrowing_id,
+                    'bookTitle' => $fine->borrowing?->book?->title ?? 'Unknown',
+                    'isbn' => $fine->borrowing?->book?->isbn,
+                    'fineType' => $fine->fine_type ?? 'Unspecified',
+                    'reason' => $fine->reason ?? ucfirst($fine->fine_type ?? 'Fine'),
+                    'overdueDays' => $fine->overdue_days,
+                    'amount' => (float) $fine->amount,
+                    'status' => $fine->status,
+                    'assessedDate' => $assessedAt?->format('Y-m-d'),
+                    'assessedTime' => $assessedAt?->format('H:i:s'),
+                    'paidDate' => $paidAt?->format('Y-m-d'),
+                    'paidTime' => $paidAt?->format('H:i:s'),
+                ];
+            })
             ->all();
 
         return Inertia::render('Borrower/MyFines', [
@@ -214,7 +225,8 @@ class BorrowerCirculationController extends Controller
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        DB::transaction(function () use ($request, $validated, $notifications): void {
+        $autoBorrowed = false;
+        DB::transaction(function () use ($request, $validated, $notifications, &$autoBorrowed): void {
             $borrower = User::query()->lockForUpdate()->findOrFail($request->user()->getAuthIdentifier());
 
             if ($borrower->role !== User::ROLE_BORROWER || $borrower->status !== 'Active') {
@@ -248,6 +260,14 @@ class BorrowerCirculationController extends Controller
             }
 
             $settings = $this->lockedSettings();
+            if ($settings->block_unpaid_fines && Fine::query()
+                ->where('borrower_id', $borrower->getKey())
+                ->where('status', 'Unpaid')
+                ->exists()) {
+                throw ValidationException::withMessages([
+                    'book_id' => 'You have unpaid fines and cannot borrow under the current policy.',
+                ]);
+            }
             $activeCount = $borrower->borrowings()->whereNull('returned_date')->count();
             $approvedCount = $borrower->borrowingRequests()->where('status', 'Approved')->count();
             $pendingCount = $borrower->borrowingRequests()->where('status', 'Pending')->count();
@@ -258,28 +278,65 @@ class BorrowerCirculationController extends Controller
                 ]);
             }
 
+            $requiresApproval = (bool) $settings->require_borrowing_approval;
             $borrowingRequest = BorrowingRequest::query()->create([
                 'borrower_id' => $borrower->getKey(),
                 'book_id' => $book->getKey(),
                 'request_date' => now(),
-                'status' => 'Pending',
+                'status' => $requiresApproval ? 'Pending' : 'Released',
                 'notes' => $validated['notes'] ?? null,
+                'reviewed_at' => $requiresApproval ? null : now(),
+                'released_at' => $requiresApproval ? null : now(),
             ]);
-            $notifications->sendToAdmins(
-                'borrowing',
-                'New borrowing request',
-                "{$borrower->name} requested \"{$book->title}\".",
-                'borrowing-request-created-'.$borrowingRequest->getKey(),
+
+            if ($requiresApproval) {
+                $notifications->sendToAdmins(
+                    'borrowing',
+                    'New borrowing request',
+                    "{$borrower->name} requested \"{$book->title}\".",
+                    'borrowing-request-created-'.$borrowingRequest->getKey(),
+                );
+            } else {
+                $book->decrement('available_copies');
+                $borrowing = Borrowing::query()->create([
+                    'request_id' => $borrowingRequest->getKey(),
+                    'borrower_id' => $borrower->getKey(),
+                    'book_id' => $book->getKey(),
+                    'borrowed_date' => now(),
+                    'due_date' => $this->dueDate($settings),
+                    'status' => 'Borrowed',
+                ]);
+                $autoBorrowed = true;
+                $notifications->send(
+                    $borrower,
+                    'borrowing',
+                    'Borrowing request approved',
+                    "\"{$book->title}\" is ready for borrowing and due on ".$borrowing->due_date->format('m/d/Y').'.',
+                    'borrowing-request-auto-approved-'.$borrowingRequest->getKey(),
+                );
+                $notifications->sendToAdmins(
+                    'borrowing',
+                    'Borrowing automatically approved',
+                    "{$borrower->name} borrowed \"{$book->title}\" under the current no-approval policy.",
+                    'borrowing-request-auto-approved-admin-'.$borrowingRequest->getKey(),
+                );
+            }
+            $notifications->notifyLowInventory(
+                $book->refresh(),
+                'low-inventory-borrowing-'.$book->getKey().'-'.$borrowingRequest->getKey(),
             );
 
             $this->logActivity(
                 $borrower->getKey(),
-                'Borrowing request submitted',
-                "Submitted request #{$borrowingRequest->id} for \"{$book->title}\"."
+                $requiresApproval ? 'Borrowing request submitted' : 'Borrowing request auto-approved',
+                ($requiresApproval ? 'Submitted' : 'Auto-approved')." request #{$borrowingRequest->id} for \"{$book->title}\"."
             );
         }, 3);
 
-        return redirect()->route('borrower.catalog', [], 303)->with('status', 'Borrowing request submitted for administrator review.');
+        return redirect()->route('borrower.catalog', [], 303)->with(
+            'status',
+            $autoBorrowed ? 'Borrowing approved automatically under the current library policy.' : 'Borrowing request submitted for administrator review.',
+        );
     }
 
     public function cancelRequest(Request $request, BorrowingRequest $borrowingRequest): RedirectResponse
@@ -334,7 +391,8 @@ class BorrowerCirculationController extends Controller
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        DB::transaction(function () use ($request, $validated, $notifications): void {
+        $autoConfirmed = false;
+        DB::transaction(function () use ($request, $validated, $notifications, &$autoConfirmed): void {
             $borrower = User::query()->lockForUpdate()->findOrFail($request->user()->getAuthIdentifier());
 
             if ($borrower->role !== User::ROLE_BORROWER || $borrower->status !== 'Active') {
@@ -365,27 +423,55 @@ class BorrowerCirculationController extends Controller
                 ]);
             }
 
+            $settings = $this->lockedSettings();
+            $requiresConfirmation = (bool) $settings->require_return_confirmation;
+            $dueDate = Carbon::parse($borrowing->due_date)->startOfDay();
+            $overdueDays = $dueDate->lt(today()) ? (int) $dueDate->diffInDays(today()) : 0;
+            $overdueFee = round($overdueDays * (float) $settings->overdue_rate, 2);
             $returnRequest = ReturnRequest::query()->create([
                 'borrowing_id' => $borrowing->getKey(),
                 'request_date' => now(),
-                'status' => 'Pending',
+                'status' => $requiresConfirmation ? 'Pending' : 'Confirmed',
+                'book_condition' => $requiresConfirmation ? null : 'Good Condition',
                 'notes' => $validated['notes'] ?? null,
+                'damage_fee' => 0,
+                'overdue_fee' => $requiresConfirmation ? 0 : $overdueFee,
+                'processed_at' => $requiresConfirmation ? null : now(),
             ]);
-            $notifications->sendToAdmins(
-                'returns',
-                'New return request',
-                "{$borrower->name} submitted a return request for \"{$borrowing->book->title}\".",
-                'return-request-created-'.$returnRequest->getKey(),
-            );
+            if ($requiresConfirmation) {
+                $notifications->sendToAdmins(
+                    'returns',
+                    'New return request',
+                    "{$borrower->name} submitted a return request for \"{$borrowing->book->title}\".",
+                    'return-request-created-'.$returnRequest->getKey(),
+                );
+            } else {
+                $borrowing->update(['returned_date' => now(), 'status' => 'Returned']);
+                $borrowing->book()->increment('available_copies');
+                $autoConfirmed = true;
+                if ($overdueFee > 0) {
+                    $this->assessOverdueFine($borrowing, $overdueFee, $overdueDays, $notifications);
+                }
+                $notifications->send(
+                    $borrower,
+                    'returns',
+                    'Return confirmed',
+                    "Your return of \"{$borrowing->book->title}\" was confirmed automatically by library policy.",
+                    'return-auto-confirmed-'.$returnRequest->getKey(),
+                );
+            }
 
             $this->logActivity(
                 $borrower->getKey(),
-                'Return request submitted',
-                "Submitted return request #{$returnRequest->id} for borrowing #{$borrowing->id}."
+                $requiresConfirmation ? 'Return request submitted' : 'Return request auto-confirmed',
+                ($requiresConfirmation ? 'Submitted' : 'Auto-confirmed')." return request #{$returnRequest->id} for borrowing #{$borrowing->id}."
             );
         }, 3);
 
-        return redirect()->route('borrower.borrowings', [], 303)->with('status', 'Return request submitted for inspection.');
+        return redirect()->route('borrower.borrowings', [], 303)->with(
+            'status',
+            $autoConfirmed ? 'Return confirmed automatically under the current library policy.' : 'Return request submitted for inspection.',
+        );
     }
 
     private function settingsProps(): array
@@ -415,6 +501,49 @@ class BorrowerCirculationController extends Controller
         }
 
         return $settings;
+    }
+
+    private function dueDate(object $settings): Carbon
+    {
+        $dueDate = today();
+        $workingDays = 0;
+
+        while ($workingDays < (int) $settings->borrowing_days) {
+            $dueDate->addDay();
+            if (! $settings->exclude_weekends || ! $dueDate->isWeekend()) {
+                $workingDays++;
+            }
+        }
+
+        return $dueDate;
+    }
+
+    private function assessOverdueFine(
+        Borrowing $borrowing,
+        float $amount,
+        int $overdueDays,
+        NotificationService $notifications,
+    ): void {
+        if (Fine::query()->where('borrowing_id', $borrowing->getKey())->where('fine_type', 'Overdue')->exists()) {
+            return;
+        }
+
+        $fine = Fine::query()->create([
+            'borrowing_id' => $borrowing->getKey(),
+            'borrower_id' => $borrowing->borrower_id,
+            'fine_type' => 'Overdue',
+            'amount' => $amount,
+            'reason' => "Overdue by {$overdueDays} days; assessed at PHP ".number_format($amount / max(1, $overdueDays), 2).' per day.',
+            'overdue_days' => $overdueDays,
+            'status' => 'Unpaid',
+        ]);
+        $notifications->send(
+            $borrowing->borrower,
+            'fines',
+            'Fine assessed',
+            'A fine of PHP '.number_format($amount, 2).' was assessed for an overdue return.',
+            'fine-assessed-'.$fine->getKey(),
+        );
     }
 
     private function coverImageUrl(?string $path): ?string

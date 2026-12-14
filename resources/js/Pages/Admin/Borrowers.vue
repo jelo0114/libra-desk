@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import SummaryCard from '@/Components/Borrower/SummaryCard.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
@@ -31,6 +32,8 @@ const search = ref('');
 const statusFilter = ref('All');
 const viewBorrower = ref(null);
 const editBorrower = ref(null);
+const editConfirmOpen = ref(false);
+const statusConfirmTarget = ref(null);
 const detailsLoading = ref(false);
 const detailsError = ref('');
 const editError = ref('');
@@ -123,6 +126,12 @@ const saveEdit = () => {
     if (!editBorrower.value) return;
 
     editError.value = '';
+    editConfirmOpen.value = true;
+};
+
+const confirmSaveEdit = () => {
+    if (!editBorrower.value || editProcessing.value) return;
+
     editProcessing.value = true;
     router.put(`/admin_dashboard/borrowers/${editBorrower.value.userId}`, {
         name: editForm.name,
@@ -131,6 +140,7 @@ const saveEdit = () => {
     }, {
         preserveScroll: true,
         onSuccess: () => {
+            editConfirmOpen.value = false;
             editBorrower.value = null;
         },
         onError: (errors) => {
@@ -146,11 +156,21 @@ const changeStatus = (borrower) => {
     if (statusProcessingId.value !== null) return;
 
     actionError.value = '';
+    statusConfirmTarget.value = borrower;
+};
+
+const confirmChangeStatus = () => {
+    if (!statusConfirmTarget.value || statusProcessingId.value !== null) return;
+
+    const borrower = statusConfirmTarget.value;
     statusProcessingId.value = borrower.userId;
     router.patch(`/admin_dashboard/borrowers/${borrower.userId}/status`, {
         status: borrower.status === 'Active' ? 'Inactive' : 'Active',
     }, {
         preserveScroll: true,
+        onSuccess: () => {
+            statusConfirmTarget.value = null;
+        },
         onError: (errors) => {
             actionError.value = firstError(errors, 'Unable to update borrower status.');
         },
@@ -486,7 +506,7 @@ onBeforeUnmount(() => {
                 </div>
                 <div>
                     <label for="borrower-phone" class="mb-1 block text-xs font-medium text-gray-700">Contact Number</label>
-                    <input id="borrower-phone" v-model="editForm.phone" maxlength="20" type="tel" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none" />
+                    <input id="borrower-phone" v-model="editForm.phone" maxlength="20" type="tel" inputmode="tel" pattern="(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]" title="Enter a valid phone number with at least 7 digits." class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm focus:border-[#40916C] focus:outline-none" />
                 </div>
 
                 <div class="flex justify-end gap-2 pt-1">
@@ -497,5 +517,31 @@ onBeforeUnmount(() => {
                 </div>
             </form>
         </div>
+        <ConfirmModal
+            :open="editConfirmOpen"
+            title="Save borrower changes?"
+            :record-name="editBorrower?.name"
+            :description="`Save the updated name, username, and contact number for ${editBorrower?.name}?`"
+            confirm-label="Save Changes"
+            variant="warning"
+            :loading="editProcessing"
+            :error="editError"
+            @close="editConfirmOpen = false"
+            @confirm="confirmSaveEdit"
+        />
+        <ConfirmModal
+            :open="!!statusConfirmTarget"
+            :title="statusConfirmTarget?.status === 'Active' ? 'Deactivate account?' : 'Activate account?'"
+            :record-name="statusConfirmTarget?.name"
+            :description="statusConfirmTarget?.status === 'Active'
+                ? 'This borrower will not be able to sign in or submit borrowing requests until reactivated.'
+                : 'This borrower will be able to sign in and use Libra Desk again.'"
+            :confirm-label="statusConfirmTarget?.status === 'Active' ? 'Deactivate Account' : 'Activate Account'"
+            :variant="statusConfirmTarget?.status === 'Active' ? 'destructive' : 'success'"
+            :loading="statusProcessingId !== null"
+            :error="actionError"
+            @close="statusConfirmTarget = null"
+            @confirm="confirmChangeStatus"
+        />
     </AdminLayout>
 </template>

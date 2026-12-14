@@ -1,11 +1,14 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 
 const props = defineProps({ profile: { type: Object, required: true } });
 const page = usePage();
+const profileConfirmOpen = ref(false);
+const passwordConfirmOpen = ref(false);
 const profileForm = useForm({
     name: props.profile.name,
     username: props.profile.username,
@@ -19,10 +22,19 @@ const passwordForm = useForm({
     password_confirmation: '',
 });
 const initials = computed(() => props.profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase());
-const saveProfile = () => profileForm.put('/borrower_dashboard/profile', { preserveScroll: true, forceFormData: true });
-const changePassword = () => passwordForm.put('/borrower_dashboard/password', {
+const saveProfile = () => { profileConfirmOpen.value = true; };
+const confirmSaveProfile = () => profileForm.put('/borrower_dashboard/profile', {
     preserveScroll: true,
-    onSuccess: () => passwordForm.reset(),
+    forceFormData: true,
+    onSuccess: () => { profileConfirmOpen.value = false; },
+});
+const changePassword = () => { passwordConfirmOpen.value = true; };
+const confirmChangePassword = () => passwordForm.put('/borrower_dashboard/password', {
+    preserveScroll: true,
+    onSuccess: () => {
+        passwordConfirmOpen.value = false;
+        passwordForm.reset();
+    },
 });
 </script>
 
@@ -74,7 +86,7 @@ const changePassword = () => passwordForm.put('/borrower_dashboard/password', {
                             </div>
                             <div>
                                 <label class="mb-1 block text-xs font-medium">Contact Number</label>
-                                <input v-model="profileForm.phone" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <input v-model="profileForm.phone" type="tel" inputmode="tel" maxlength="20" pattern="(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]" title="Enter a valid phone number with at least 7 digits." class="w-full rounded-xl border border-stone-200 px-3 py-2" />
                                 <p v-if="profileForm.errors.phone" class="mt-1 text-xs text-red-600">{{ profileForm.errors.phone }}</p>
                             </div>
                             <div class="sm:col-span-2">
@@ -109,5 +121,28 @@ const changePassword = () => passwordForm.put('/borrower_dashboard/password', {
                 </div>
             </div>
         </div>
+        <ConfirmModal
+            :open="profileConfirmOpen"
+            title="Save profile changes?"
+            :record-name="profile.name"
+            :description="`Update your account profile${profileForm.profile_picture ? ' and replace your profile picture' : ''}?`"
+            confirm-label="Save Profile"
+            variant="warning"
+            :loading="profileForm.processing"
+            :error="Object.values(profileForm.errors).join(' ')"
+            @close="profileConfirmOpen = false"
+            @confirm="confirmSaveProfile"
+        />
+        <ConfirmModal
+            :open="passwordConfirmOpen"
+            title="Change password?"
+            description="Your current password will be replaced. Confirm only if you intend to use the new password."
+            confirm-label="Change Password"
+            variant="warning"
+            :loading="passwordForm.processing"
+            :error="Object.values(passwordForm.errors).join(' ')"
+            @close="passwordConfirmOpen = false"
+            @confirm="confirmChangePassword"
+        />
     </BorrowerLayout>
 </template>

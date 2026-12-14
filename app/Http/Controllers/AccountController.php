@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\User;
 use App\Models\UserSetting;
+use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -58,7 +60,7 @@ class AccountController extends Controller
                 Rule::unique('users', 'username')->ignore($user->getKey()),
             ],
             'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->getKey())],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', 'max:20', 'regex:/^(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]$/'],
             'profile_picture' => ['nullable', 'image', 'max:2048'],
         ]);
 
@@ -111,53 +113,277 @@ class AccountController extends Controller
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
             $lockedUser->password = $validated['password'];
             $lockedUser->save();
-            $this->logActivity($request, 'Password changed', 'Changed account password.');
+            $this->logActivity($request, 'Password changed', 'Changed account password.', ['category' => 'Security']);
         }, 3);
+
+        app(NotificationService::class)->send(
+            $user,
+            'account_security',
+            'Password changed',
+            'Your account password was changed.',
+            'password-changed-'.$user->getKey().'-'.now()->timestamp,
+        );
 
         return back(303)->with('status', 'Password changed successfully.');
     }
 
     public function updateSettings(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        $submittedNotifications = $request->input('notifications', []);
+        $legacySettingsRequest = is_array($submittedNotifications)
+            && (array_key_exists('borrowing', $submittedNotifications)
+                || array_key_exists('returns', $submittedNotifications));
+        $existingSettings = UserSetting::query()->find($user->getKey());
+        $accountDefaults = $existingSettings?->effectiveAccountPreferences()
+            ?? UserSetting::DEFAULT_ACCOUNT_PREFERENCES;
+        $notifications = is_array($submittedNotifications)
+            ? array_replace(
+                $existingSettings?->effectiveNotificationPreferences() ?? UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+                $submittedNotifications,
+            )
+            : $submittedNotifications;
+        if (is_array($submittedNotifications)) {
+            foreach ([
+                'borrowing' => ['borrowing_request_updates'],
+                'returns' => ['return_request_updates'],
+                'reminders' => ['due_date_reminders', 'overdue_book_alerts'],
+                'fines' => ['fine_notifications'],
+            ] as $legacyKey => $preferenceKeys) {
+                if (array_key_exists($legacyKey, $submittedNotifications)) {
+                    foreach ($preferenceKeys as $preferenceKey) {
+                        if (! array_key_exists($preferenceKey, $submittedNotifications)) {
+                            $notifications[$preferenceKey] = (bool) $submittedNotifications[$legacyKey];
+                        }
+                    }
+                    unset($notifications[$legacyKey]);
+                }
+            }
+            unset(
+                $notifications['borrowing'],
+                $notifications['returns'],
+                $notifications['reminders'],
+                $notifications['fines'],
+                $notifications['account'],
+            );
+        }
+        $request->merge([
+            'display_name' => $request->input('display_name', $user->name),
+            'language' => $request->input('language', $accountDefaults['language']),
+            'date_format' => $request->input('date_format', $accountDefaults['date_format']),
+            'time_format' => $request->input('time_format', $accountDefaults['time_format']),
+            'notifications' => $notifications,
+        ]);
+
         $validated = $request->validate([
             'compact_layout' => ['required', 'boolean'],
-            'notifications' => ['required', 'array:borrowing,returns,reminders,fines,account'],
-            'notifications.borrowing' => ['required', 'boolean'],
-            'notifications.returns' => ['required', 'boolean'],
-            'notifications.reminders' => ['required', 'boolean'],
-            'notifications.fines' => ['required', 'boolean'],
-            'notifications.account' => ['required', 'boolean'],
+            'display_name' => ['required', 'string', 'min:2', 'max:255'],
+            'language' => ['required', Rule::in(['en', 'fil'])],
+            'date_format' => ['required', Rule::in(['m/d/Y', 'd/m/Y', 'Y-m-d'])],
+            'time_format' => ['required', Rule::in(['h:i:s A', 'H:i:s'])],
+            'notifications' => ['required', 'array:borrowing_request_updates,return_request_updates,due_date_reminders,overdue_book_alerts,fine_notifications,library_announcements'],
+            'notifications.borrowing_request_updates' => ['required', 'boolean'],
+            'notifications.return_request_updates' => ['required', 'boolean'],
+            'notifications.due_date_reminders' => ['required', 'boolean'],
+            'notifications.overdue_book_alerts' => ['required', 'boolean'],
+            'notifications.fine_notifications' => ['required', 'boolean'],
+            'notifications.library_announcements' => ['required', 'boolean'],
         ]);
-        $user = $request->user();
-        $preferences = ['compact_layout' => (bool) $validated['compact_layout']];
+        $preferences = $legacySettingsRequest
+            ? ['compact_layout' => (bool) $validated['compact_layout']]
+            : [
+                ...UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
+                'compact_layout' => (bool) $validated['compact_layout'],
+                'language' => $validated['language'],
+                'date_format' => $validated['date_format'],
+                'time_format' => $validated['time_format'],
+            ];
         $notificationPreferences = array_map('boolval', $validated['notifications']);
 
-        DB::transaction(function () use ($request, $user, $preferences, $notificationPreferences): void {
-            User::query()->lockForUpdate()->findOrFail($user->getKey());
+        DB::transaction(function () use ($request, $user, $preferences, $notificationPreferences, $validated): void {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
             $settings = UserSetting::query()
                 ->whereKey($user->getKey())
                 ->lockForUpdate()
                 ->firstOrNew(['user_id' => $user->getKey()]);
-            $changed = $settings->account_preferences !== $preferences
-                || $settings->notification_preferences !== $notificationPreferences;
+            $previous = [
+                'display_name' => $lockedUser->name,
+                'account_preferences' => $settings->account_preferences ?? [],
+                'notification_preferences' => $settings->notification_preferences ?? [],
+            ];
+            $storedAccountPreferences = $settings->account_preferences ?? [];
+            $storedNotificationPreferences = $settings->notification_preferences ?? [];
+            ksort($storedAccountPreferences);
+            ksort($storedNotificationPreferences);
+            ksort($preferences);
+            ksort($notificationPreferences);
+            $changed = $storedAccountPreferences !== $preferences
+                || $storedNotificationPreferences !== $notificationPreferences
+                || $lockedUser->name !== $validated['display_name'];
 
             if ($changed) {
+                $lockedUser->name = $validated['display_name'];
+                $lockedUser->save();
                 $settings->account_preferences = $preferences;
                 $settings->notification_preferences = $notificationPreferences;
                 $settings->save();
-                $this->logActivity($request, 'Account settings updated', 'Updated account and notification preferences.');
+                $this->logActivity(
+                    $request,
+                    'Account settings updated',
+                    'Updated personal account and notification preferences.',
+                    [
+                        'category' => 'Account Preferences',
+                        'previous_value' => $previous,
+                        'new_value' => [
+                            'display_name' => $lockedUser->name,
+                            'account_preferences' => $preferences,
+                            'notification_preferences' => $notificationPreferences,
+                        ],
+                    ],
+                );
             }
         }, 3);
 
         return back(303)->with('status', 'Account settings saved.');
     }
 
-    private function logActivity(Request $request, string $action, string $description): void
+    public function updateNotifications(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'notifications' => ['required', 'array:borrowing_request_updates,return_request_updates,due_date_reminders,overdue_book_alerts,fine_notifications,library_announcements'],
+            'notifications.borrowing_request_updates' => ['required', 'boolean'],
+            'notifications.return_request_updates' => ['required', 'boolean'],
+            'notifications.due_date_reminders' => ['required', 'boolean'],
+            'notifications.overdue_book_alerts' => ['required', 'boolean'],
+            'notifications.fine_notifications' => ['required', 'boolean'],
+            'notifications.library_announcements' => ['required', 'boolean'],
+        ]);
+
+        $this->persistNotificationPreferences(
+            $request,
+            array_map('boolval', $validated['notifications']),
+            'Notification preferences saved.',
+        );
+
+        return back(303)->with('status', 'Notification preferences saved.');
+    }
+
+    public function resetNotifications(Request $request): RedirectResponse
+    {
+        $this->persistNotificationPreferences(
+            $request,
+            UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+            'Notification preferences reset to defaults.',
+        );
+
+        return back(303)->with('status', 'Notification preferences reset to defaults.');
+    }
+
+    private function persistNotificationPreferences(Request $request, array $preferences, string $description): void
+    {
+        $user = $request->user();
+        ksort($preferences);
+
+        DB::transaction(function () use ($request, $user, $preferences, $description): void {
+            $settings = UserSetting::query()
+                ->whereKey($user->getKey())
+                ->lockForUpdate()
+                ->firstOrNew(['user_id' => $user->getKey()]);
+            $previous = array_intersect_key(
+                $settings->effectiveNotificationPreferences(),
+                UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+            );
+            ksort($previous);
+
+            if ($previous === $preferences) {
+                return;
+            }
+
+            $settings->account_preferences ??= UserSetting::DEFAULT_ACCOUNT_PREFERENCES;
+            $settings->notification_preferences = $preferences;
+            $settings->save();
+            $this->logActivity(
+                $request,
+                'Notification preferences updated',
+                $description,
+                [
+                    'category' => 'Notification Preferences',
+                    'previous_value' => $previous,
+                    'new_value' => $preferences,
+                ],
+            );
+        }, 3);
+    }
+
+    public function resetSettings(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        $settings = UserSetting::query()->find($user->getKey());
+        $previous = [
+            'account_preferences' => $settings?->account_preferences ?? [],
+            'notification_preferences' => $settings?->notification_preferences ?? [],
+        ];
+
+        DB::transaction(function () use ($request, $user, $previous): void {
+            $settings = UserSetting::query()->firstOrNew(['user_id' => $user->getKey()]);
+            $settings->account_preferences = UserSetting::DEFAULT_ACCOUNT_PREFERENCES;
+            $settings->notification_preferences = UserSetting::DEFAULT_NOTIFICATION_PREFERENCES;
+            $settings->save();
+            $this->logActivity(
+                $request,
+                'Account settings reset',
+                'Reset personal preferences and notification settings to defaults.',
+                [
+                    'category' => 'Account Preferences',
+                    'previous_value' => $previous,
+                    'new_value' => [
+                        'account_preferences' => UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
+                        'notification_preferences' => UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+                    ],
+                ],
+            );
+        }, 3);
+
+        return back(303)->with('status', 'Account preferences reset to defaults.');
+    }
+
+    public function logoutAllSessions(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+        ]);
+        $user = $request->user();
+
+        if (! Hash::check($validated['current_password'], $user->password)) {
+            return back()->withErrors(['current_password' => 'The current password is incorrect.']);
+        }
+
+        DB::transaction(function () use ($request, $user, $validated): void {
+            $this->logActivity($request, 'Sessions logged out', 'Signed out all active sessions.', ['category' => 'Security']);
+            if (config('session.driver') === 'database') {
+                DB::table(config('session.table', 'sessions'))
+                    ->where('user_id', $user->getKey())
+                    ->delete();
+            } else {
+                Auth::guard('web')->logoutOtherDevices($validated['current_password']);
+            }
+        }, 3);
+
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect()->route('login')
+            ->with('status', 'All sessions have been signed out. Please sign in again.');
+    }
+
+    private function logActivity(Request $request, string $action, string $description, array $metadata = []): void
     {
         ActivityLog::query()->create([
             'user_id' => $request->user()->getAuthIdentifier(),
             'action' => $action,
             'description' => $description,
+            'metadata' => $metadata ?: null,
             'created_at' => now(),
         ]);
     }

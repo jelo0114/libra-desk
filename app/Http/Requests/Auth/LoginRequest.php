@@ -19,6 +19,12 @@ class LoginRequest extends FormRequest
      */
     protected function prepareForValidation(): void
     {
+        if (! $this->has('access_code') && is_string($this->input('password'))) {
+            $this->merge([
+                'access_code' => $this->input('password'),
+            ]);
+        }
+
         if ($this->has('username') && is_string($this->username)) {
             $this->merge([
                 'username' => trim($this->username),
@@ -38,6 +44,11 @@ class LoginRequest extends FormRequest
             'access_code' => ['required', 'string'],
             'remember' => ['boolean'],
         ];
+    }
+
+    public function shouldRemember(): bool
+    {
+        return $this->boolean('remember');
     }
 
     /**

@@ -7,6 +7,10 @@ const props = defineProps({
         type: String,
         required: true,
     },
+    name: {
+        type: String,
+        default: '',
+    },
     label: {
         type: String,
         required: true,
@@ -22,6 +26,10 @@ const props = defineProps({
     autocomplete: {
         type: String,
         default: 'current-password',
+    },
+    preserveAutofill: {
+        type: Boolean,
+        default: false,
     },
     error: {
         type: String,
@@ -40,6 +48,25 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue']);
 
 const visible = ref(false);
+const inputElement = ref(null);
+
+const syncValue = () => {
+    const value = inputElement.value?.value ?? '';
+    emit('update:modelValue', value);
+
+    return value;
+};
+
+const prepareForSubmit = () => {
+    const value = syncValue();
+
+    if (inputElement.value) inputElement.value.type = 'password';
+    visible.value = false;
+
+    return value;
+};
+
+defineExpose({ prepareForSubmit });
 </script>
 
 <template>
@@ -54,13 +81,16 @@ const visible = ref(false);
             </div>
 
             <input
+                ref="inputElement"
                 :id="id"
+                :name="name || id"
                 :type="visible ? 'text' : 'password'"
-                :value="modelValue"
+                :value="preserveAutofill && !modelValue ? (inputElement?.value || '') : modelValue"
                 :placeholder="placeholder"
                 :autocomplete="autocomplete"
                 :required="required"
-                @input="emit('update:modelValue', $event.target.value)"
+                @input="syncValue"
+                @change="syncValue"
                 :class="[
                     'block w-full rounded-xl border bg-white pl-10 pr-11 py-2.5 text-sm text-[#1F2937] placeholder-gray-400 shadow-xs transition duration-150 focus:outline-none focus:ring-2',
                     error

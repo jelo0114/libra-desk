@@ -1,6 +1,8 @@
 <script setup>
+import { ref } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import LibraLogo from '@/Components/LibraLogo.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import { LogOut, ShieldCheck, UserCheck, Users } from 'lucide-vue-next';
 
 defineProps({
@@ -14,8 +16,18 @@ defineProps({
     },
 });
 
+const logoutOpen = ref(false);
+const logoutError = ref('');
+const loggingOut = ref(false);
+
 const logout = () => {
-    router.post('/logout');
+    if (loggingOut.value) return;
+    loggingOut.value = true;
+    logoutError.value = '';
+    router.post('/logout', {}, {
+        onError: () => { logoutError.value = 'Unable to log out. Please try again.'; },
+        onFinish: () => { loggingOut.value = false; },
+    });
 };
 </script>
 
@@ -36,7 +48,7 @@ const logout = () => {
 
                     <button
                         type="button"
-                        @click="logout"
+                        @click="logoutOpen = true; logoutError = ''"
                         class="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
                     >
                         <LogOut class="h-3.5 w-3.5" />
@@ -112,5 +124,16 @@ const logout = () => {
                 </div>
             </div>
         </main>
+        <ConfirmModal
+            :open="logoutOpen"
+            title="Log out?"
+            description="End your current Libra Desk session?"
+            confirm-label="Log Out"
+            variant="warning"
+            :loading="loggingOut"
+            :error="logoutError"
+            @close="logoutOpen = false"
+            @confirm="logout"
+        />
     </div>
 </template>

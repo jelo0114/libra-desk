@@ -7,6 +7,7 @@ use App\Models\Book;
 use App\Models\Borrowing;
 use App\Models\BorrowingRequest;
 use App\Models\Category;
+use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -46,6 +47,7 @@ class AdminBookController extends Controller
                     'availableCopies' => $book->available_copies,
                     'damagedCopies' => $book->damaged_copies,
                     'destroyedCopies' => $book->destroyed_copies,
+                    'lostCopies' => $book->lost_copies,
                     'replacementCost' => (float) $book->replacement_cost,
                     'coverImage' => $book->cover_image,
                     'coverImageUrl' => $this->coverImageUrl($book->cover_image),
@@ -67,14 +69,10 @@ class AdminBookController extends Controller
 
     public function lookupIsbn(Request $request): JsonResponse
     {
-        if (is_string($request->input('isbn'))) {
-            $request->merge(['isbn' => $this->normalizeIsbn($request->input('isbn'))]);
-        }
-
         $validated = $request->validate([
-            'isbn' => ['required', 'string', 'max:20', $this->isbnFormatRuleOnly()],
+            'isbn' => ['required', 'string', 'max:11', $this->isbnFormatRuleOnly()],
         ]);
-        $book = $this->findByNormalizedIsbn($validated['isbn']);
+        $book = $this->findByIsbn($validated['isbn']);
 
         if ($book === null) {
             return response()->json(['exists' => false]);
@@ -99,32 +97,50 @@ class AdminBookController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function generateIsbn(): JsonResponse
+    {
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $isbn = (string) random_int(1_000_000_000, 99_999_999_999);
+
+            if (! Book::query()->where('isbn', $isbn)->exists()) {
+                return response()->json(['isbn' => $isbn]);
+            }
+        }
+
+        return response()->json([
+            'message' => 'Unable to generate an available ISBN. Please try again.',
+        ], 503);
+    }
+
+    public function store(Request $request, NotificationService $notifications): RedirectResponse
     {
         $mode = $request->validate([
             'book_mode' => ['required', Rule::in(['new', 'existing'])],
         ])['book_mode'];
-        if (is_string($request->input('isbn'))) {
-            $request->merge(['isbn' => $this->normalizeIsbn($request->input('isbn'))]);
+
+        $isbn = $request->validate([
+            'isbn' => ['required', 'string', 'max:11', $this->isbnFormatRuleOnly()],
+        ])['isbn'];
+        $existingBook = $mode === 'existing' ? $this->findByIsbn($isbn) : null;
+
+        if ($mode === 'existing' && $existingBook === null) {
+            throw ValidationException::withMessages([
+                'isbn' => 'No existing book was found with this ISBN. Use Add Book to register a new title.',
+            ]);
         }
 
-        $existingBook = $mode === 'existing'
-            && is_string($request->input('isbn'))
-            && $request->input('isbn') !== ''
-            ? $this->findByNormalizedIsbn($request->input('isbn'))
-            : null;
         $validated = $request->validate($this->bookRules(
             existingBook: $existingBook,
             includeBookCode: true,
-            requireIsbn: $mode === 'existing',
+            requireIsbn: true,
         ));
 
         if ($existingBook !== null) {
             $additionalCopies = (int) $validated['total_copies'];
-            $book = DB::transaction(function () use ($request, $existingBook, $validated, $additionalCopies): Book {
+            $book = DB::transaction(function () use ($request, $existingBook, $validated, $additionalCopies, $notifications): Book {
                 $lockedBook = Book::query()->lockForUpdate()->findOrFail($existingBook->getKey());
 
-                if ($this->canonicalIsbn($lockedBook->isbn) !== $this->canonicalIsbn($validated['isbn'])) {
+                if ($lockedBook->isbn !== $validated['isbn']) {
                     throw ValidationException::withMessages([
                         'isbn' => 'The matching book changed while this form was open. Look up the ISBN again.',
                     ]);
@@ -138,6 +154,10 @@ class AdminBookController extends Controller
                     $request,
                     'Book copies added',
                     "Added {$additionalCopies} copies of \"{$lockedBook->title}\" ({$lockedBook->book_code})."
+                );
+                $notifications->notifyLowInventory(
+                    $lockedBook->refresh(),
+                    'low-inventory-add-copies-'.$lockedBook->getKey().'-'.$lockedBook->updated_at?->timestamp,
                 );
 
                 return $lockedBook;
@@ -157,7 +177,7 @@ class AdminBookController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($request, $validated): void {
+            DB::transaction(function () use ($request, $validated, $notifications): void {
                 $book = Book::query()->create([
                     ...$validated,
                     'available_copies' => $validated['total_copies'],
@@ -166,6 +186,7 @@ class AdminBookController extends Controller
                 ]);
 
                 $this->logActivity($request, 'Book added', "Added \"{$book->title}\" ({$book->book_code}) to the catalog.");
+                $notifications->notifyLowInventory($book, 'low-inventory-new-book-'.$book->getKey());
             });
         } catch (Throwable $exception) {
             if ($coverPath !== null) {
@@ -178,7 +199,7 @@ class AdminBookController extends Controller
         return redirect()->route('admin.books', [], 303)->with('status', 'Book added to the catalog.');
     }
 
-    public function update(Request $request, Book $book): RedirectResponse
+    public function update(Request $request, Book $book, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate($this->rules($book));
         $coverPath = $this->storeCover($request);
@@ -191,7 +212,7 @@ class AdminBookController extends Controller
         $previousCoverPath = null;
 
         try {
-            DB::transaction(function () use ($request, $book, $validated, &$previousCoverPath): void {
+            DB::transaction(function () use ($request, $book, $validated, &$previousCoverPath, $notifications): void {
                 $lockedBook = Book::query()->lockForUpdate()->findOrFail($book->getKey());
                 $activeBorrowings = Borrowing::query()
                     ->where('book_id', $lockedBook->getKey())
@@ -210,12 +231,16 @@ class AdminBookController extends Controller
                 }
 
                 $previousCoverPath = $lockedBook->cover_image;
+                $previousAvailableCopies = $lockedBook->available_copies;
                 $lockedBook->update([
                     ...$validated,
                     'available_copies' => $validated['total_copies'] - $occupiedCopies,
                 ]);
 
                 $this->logActivity($request, 'Book updated', "Updated \"{$lockedBook->title}\" in the catalog.");
+                if ($lockedBook->available_copies !== $previousAvailableCopies) {
+                    $notifications->notifyLowInventory($lockedBook, 'low-inventory-book-updated-'.$lockedBook->getKey().'-'.$lockedBook->updated_at?->timestamp);
+                }
             });
         } catch (Throwable $exception) {
             if ($coverPath !== null) {
@@ -306,6 +331,11 @@ class AdminBookController extends Controller
         bool $includeBookCode = false,
         bool $requireIsbn = false,
     ): array {
+        $isbnUniqueRule = Rule::unique('books', 'isbn');
+        if ($book !== null || $existingBook !== null) {
+            $isbnUniqueRule->ignore($book?->getKey() ?? $existingBook->getKey());
+        }
+
         $rules = [
             'category_id' => ['required', 'integer', Rule::exists('categories', 'id')],
             'title' => ['required', 'string', 'max:255'],
@@ -313,8 +343,9 @@ class AdminBookController extends Controller
             'isbn' => [
                 $requireIsbn ? 'required' : 'nullable',
                 'string',
-                'max:20',
-                $this->isbnFormatRule($book, $existingBook),
+                'max:11',
+                $isbnUniqueRule,
+                $this->isbnFormatRule($book),
             ],
             'description' => ['nullable', 'string', 'max:10000'],
             'publication_year' => ['nullable', 'integer', 'between:1901,2155'],
@@ -336,24 +367,19 @@ class AdminBookController extends Controller
         return $rules;
     }
 
-    private function isbnFormatRule(?Book $book = null, ?Book $existingBook = null): \Closure
+    private function isbnFormatRule(?Book $book = null): \Closure
     {
-        return function (string $attribute, mixed $value, \Closure $fail) use ($book, $existingBook): void {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($book): void {
             if ($value === null || $value === '') {
                 return;
             }
 
-            if (! is_string($value) || ! $this->isValidIsbn($value)) {
-                $fail('Enter a valid ISBN-10 or ISBN-13.');
-
+            if ($book !== null && $value === $book->isbn) {
                 return;
             }
 
-            $match = $this->findByNormalizedIsbn($value);
-            if ($match !== null
-                && $match->getKey() !== $book?->getKey()
-                && $match->getKey() !== $existingBook?->getKey()) {
-                $fail('This ISBN already exists. Use Add Existing Book to add copies.');
+            if (! is_string($value) || preg_match('/^[0-9]{10,11}$/D', $value) !== 1) {
+                $fail('ISBN must contain 10 or 11 digits only.');
             }
         };
     }
@@ -361,112 +387,15 @@ class AdminBookController extends Controller
     private function isbnFormatRuleOnly(): \Closure
     {
         return function (string $attribute, mixed $value, \Closure $fail): void {
-            if (! is_string($value) || ! $this->isValidIsbn($value)) {
-                $fail('Enter a valid ISBN-10 or ISBN-13.');
+            if (! is_string($value) || preg_match('/^[0-9]{10,11}$/D', $value) !== 1) {
+                $fail('ISBN must contain 10 or 11 digits only.');
             }
         };
     }
 
-    private function normalizeIsbn(?string $isbn): ?string
+    private function findByIsbn(string $isbn): ?Book
     {
-        if ($isbn === null || trim($isbn) === '') {
-            return null;
-        }
-
-        return strtoupper((string) preg_replace('/[\s-]+/', '', trim($isbn)));
-    }
-
-    private function isValidIsbn(string $isbn): bool
-    {
-        $isbn = $this->normalizeIsbn($isbn) ?? '';
-
-        if (preg_match('/^\d{9}[\dX]$/', $isbn) === 1) {
-            $sum = 0;
-            for ($index = 0; $index < 10; $index++) {
-                $digit = $isbn[$index] === 'X' ? 10 : (int) $isbn[$index];
-                $sum += (10 - $index) * $digit;
-            }
-
-            return $sum % 11 === 0;
-        }
-
-        if (preg_match('/^\d{13}$/', $isbn) !== 1) {
-            return false;
-        }
-
-        $sum = 0;
-        for ($index = 0; $index < 12; $index++) {
-            $sum += (int) $isbn[$index] * ($index % 2 === 0 ? 1 : 3);
-        }
-
-        return (10 - ($sum % 10)) % 10 === (int) $isbn[12];
-    }
-
-    private function findByNormalizedIsbn(string $isbn): ?Book
-    {
-        $normalized = $this->normalizeIsbn($isbn);
-        $canonical = $this->canonicalIsbn($normalized);
-        $matches = array_values(array_unique(array_filter([
-            $normalized,
-            $canonical,
-            $canonical !== null && str_starts_with($canonical, '978')
-                ? $this->isbn10FromIsbn13($canonical)
-                : null,
-        ], static fn (?string $value): bool => $value !== null && $value !== '')));
-
-        return Book::query()
-            ->whereNotNull('isbn')
-            ->whereRaw(
-                'REPLACE(REPLACE(UPPER(isbn), \'-\', \'\'), \' \', \'\') IN ('.implode(', ', array_fill(0, count($matches), '?')).')',
-                $matches
-            )
-            ->first();
-    }
-
-    private function canonicalIsbn(?string $isbn): ?string
-    {
-        $normalized = $this->normalizeIsbn($isbn);
-
-        if ($normalized === null) {
-            return null;
-        }
-
-        if (preg_match('/^\d{9}[\dX]$/', $normalized) === 1 && $this->isValidIsbn($normalized)) {
-            $isbn13 = '978'.substr($normalized, 0, 9);
-
-            return $isbn13.$this->isbn13CheckDigit($isbn13);
-        }
-
-        return preg_match('/^\d{13}$/', $normalized) === 1 && $this->isValidIsbn($normalized)
-            ? $normalized
-            : null;
-    }
-
-    private function isbn13CheckDigit(string $firstTwelveDigits): string
-    {
-        $sum = 0;
-        for ($index = 0; $index < 12; $index++) {
-            $sum += (int) $firstTwelveDigits[$index] * ($index % 2 === 0 ? 1 : 3);
-        }
-
-        return (string) ((10 - ($sum % 10)) % 10);
-    }
-
-    private function isbn10FromIsbn13(string $isbn13): ?string
-    {
-        if (! str_starts_with($isbn13, '978')) {
-            return null;
-        }
-
-        $firstNineDigits = substr($isbn13, 3, 9);
-        $sum = 0;
-        for ($index = 0; $index < 9; $index++) {
-            $sum += (int) $firstNineDigits[$index] * (10 - $index);
-        }
-
-        $checkDigit = (11 - ($sum % 11)) % 11;
-
-        return $firstNineDigits.($checkDigit === 10 ? 'X' : (string) $checkDigit);
+        return Book::query()->where('isbn', $isbn)->first();
     }
 
     private function storeCover(Request $request): ?string

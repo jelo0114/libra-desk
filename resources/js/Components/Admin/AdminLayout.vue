@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import LibraLogo from '@/Components/LibraLogo.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import { dismissToast, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
 import {
     Activity,
@@ -61,6 +62,10 @@ const pendingReturnsCount = computed(() =>
 
 const sidebarOpen = ref(false);
 const profileDropdownOpen = ref(false);
+const notificationDropdownOpen = ref(false);
+const logoutConfirmOpen = ref(false);
+const logoutProcessing = ref(false);
+const notificationPreview = computed(() => page.props.notificationsPreview ?? []);
 
 const basePrefix = computed(() =>
     props.prototypeMode || page.url.startsWith('/prototype/admin_dashboard')
@@ -139,12 +144,6 @@ const navGroups = computed(() => [
     {
         label: 'Account and System',
         items: [
-            {
-                name: 'Notifications',
-                href: `${basePrefix.value}/notifications`,
-                icon: Bell,
-                badge: adminUnreadCount.value,
-            },
             { name: 'Settings', href: `${basePrefix.value}/settings`, icon: Settings },
             { name: 'Profile', href: `${basePrefix.value}/profile`, icon: User },
         ],
@@ -173,11 +172,24 @@ const initials = computed(() =>
 
 const logout = () => {
     if (props.prototypeMode || page.url.startsWith('/prototype/')) {
-        router.visit('/admin/login');
+        router.visit('/login');
         return;
     }
-    router.post('/logout');
+    logoutConfirmOpen.value = true;
 };
+
+const confirmLogout = () => {
+    if (logoutProcessing.value) return;
+    logoutProcessing.value = true;
+    router.post('/logout', {}, {
+        onSuccess: () => { logoutConfirmOpen.value = false; },
+        onFinish: () => { logoutProcessing.value = false; },
+    });
+};
+
+const markAllNotificationsRead = () => router.patch(`${basePrefix.value}/notifications/read-all`, {}, { preserveScroll: true });
+const openNotification = (notification) =>
+    router.patch(`${basePrefix.value}/notifications/${notification.id}/read`, {}, { preserveScroll: true });
 </script>
 
 <template>
@@ -191,7 +203,7 @@ const logout = () => {
         <!-- Collapsible Sidebar -->
         <aside
             :class="[
-                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:translate-x-0',
+                'fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#1B4332] text-white transition-transform duration-200 lg:translate-x-0 print:hidden',
                 sidebarOpen ? 'translate-x-0' : '-translate-x-full',
             ]"
         >
@@ -273,19 +285,32 @@ const logout = () => {
                     </div>
 
                     <div class="flex items-center gap-3">
-                        <Link
-                            :href="`${basePrefix}/notifications`"
-                            class="relative rounded-xl border border-stone-200 bg-white p-2 text-gray-600 hover:border-[#40916C] hover:text-[#1B4332] transition-colors"
-                            aria-label="Notifications"
-                        >
-                            <Bell class="h-4 w-4" />
-                            <span
-                                v-if="adminUnreadCount > 0"
-                                class="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white"
+                        <div class="relative">
+                            <button
+                                type="button"
+                                @click="notificationDropdownOpen = !notificationDropdownOpen"
+                                class="relative rounded-xl border border-stone-200 bg-white p-2 text-gray-600 hover:border-[#40916C] hover:text-[#1B4332] transition-colors"
+                                aria-label="Notifications"
+                                :aria-expanded="notificationDropdownOpen"
                             >
-                                {{ adminUnreadCount }}
-                            </span>
-                        </Link>
+                                <Bell class="h-4 w-4" />
+                                <span v-if="adminUnreadCount > 0" class="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">{{ adminUnreadCount }}</span>
+                            </button>
+                            <div v-if="notificationDropdownOpen" class="absolute right-0 z-30 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-stone-200 bg-white shadow-lg">
+                                <div class="flex items-center justify-between border-b border-stone-100 px-4 py-3">
+                                    <h2 class="text-sm font-semibold text-[#1B4332]">Notifications</h2>
+                                    <button v-if="adminUnreadCount" type="button" @click="markAllNotificationsRead" class="text-xs font-medium text-[#40916C]">Mark all read</button>
+                                </div>
+                                <div v-if="notificationPreview.length" class="max-h-80 overflow-y-auto">
+                                    <button v-for="notification in notificationPreview" :key="notification.id" type="button" @click="openNotification(notification)" class="block w-full border-b border-stone-100 px-4 py-3 text-left hover:bg-[#F8F5EE]" :class="notification.read ? 'opacity-70' : ''">
+                                        <span class="flex items-center justify-between gap-2"><strong class="text-xs text-[#1F2937]">{{ notification.title }}</strong><i v-if="!notification.read" class="h-2 w-2 rounded-full bg-[#40916C]"></i></span>
+                                        <span class="mt-1 block line-clamp-2 text-xs text-gray-600">{{ notification.message }}</span>
+                                        <span class="mt-1 block text-[10px] text-gray-400">{{ notification.createdAt }}</span>
+                                    </button>
+                                </div>
+                                <p v-else class="px-4 py-6 text-center text-xs text-gray-500">You're all caught up.</p>
+                            </div>
+                        </div>
 
                         <div class="relative">
                             <button
@@ -343,6 +368,17 @@ const logout = () => {
                 </div>
             </main>
         </div>
+
+        <ConfirmModal
+            :open="logoutConfirmOpen"
+            title="Log out?"
+            description="You will be signed out of Libra Desk on this device."
+            confirm-label="Log Out"
+            variant="warning"
+            :loading="logoutProcessing"
+            @close="logoutConfirmOpen = false"
+            @confirm="confirmLogout"
+        />
 
         <!-- Toast Notifications -->
         <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm print:hidden">

@@ -1,5 +1,6 @@
 <script setup>
 import LibraLogo from '@/Components/LibraLogo.vue';
+import loginLogo from '../../../image/Magellan Logo.png';
 import { BookMarked, Library, ShieldCheck } from 'lucide-vue-next';
 
 defineProps({
@@ -42,7 +43,7 @@ defineProps({
             </div>
 
             <div class="relative z-10">
-                <LibraLogo variant="light" />
+                <img :src="loginLogo" alt="Magellan Solutions logo" class="block h-auto w-full max-w-[250px] object-contain object-left" />
             </div>
 
             <div class="relative z-10 max-w-md space-y-6">

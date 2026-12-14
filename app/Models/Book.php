@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'cover_image',
     'damaged_copies',
     'destroyed_copies',
+    'lost_copies',
     'replacement_cost',
 ])]
 class Book extends Model
@@ -32,6 +33,7 @@ class Book extends Model
             'available_copies' => 'integer',
             'damaged_copies' => 'integer',
             'destroyed_copies' => 'integer',
+            'lost_copies' => 'integer',
             'replacement_cost' => 'decimal:2',
         ];
     }

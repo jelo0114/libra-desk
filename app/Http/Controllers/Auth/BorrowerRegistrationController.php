@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\BorrowerRegisterRequest;
 use App\Models\ActivityLog;
 use App\Models\User;
+use App\Models\SystemSetting;
+use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -19,17 +21,21 @@ class BorrowerRegistrationController extends Controller
      */
     public function create(): Response
     {
+        abort_unless(SystemSetting::query()->find(1)?->allow_borrower_registration ?? true, 403, 'Borrower registration is currently disabled.');
+
         return Inertia::render('Auth/BorrowerRegister');
     }
 
     /**
      * Handle a new borrower registration request.
      */
-    public function store(BorrowerRegisterRequest $request): RedirectResponse
+    public function store(BorrowerRegisterRequest $request, NotificationService $notifications): RedirectResponse
     {
+        abort_unless(SystemSetting::query()->find(1)?->allow_borrower_registration ?? true, 403, 'Borrower registration is currently disabled.');
+
         $validated = $request->validated();
 
-        DB::transaction(function () use ($validated): void {
+        DB::transaction(function () use ($validated, $notifications): void {
             DB::table('users')->orderBy('id')->lockForUpdate()->first();
 
             $year = now()->format('Y');
@@ -57,7 +63,7 @@ class BorrowerRegistrationController extends Controller
             $borrower->password = Hash::make($validated['access_code']);
             $borrower->role = User::ROLE_BORROWER;
             $borrower->borrower_id = $borrowerId;
-            $borrower->status = 'Active';
+            $borrower->status = SystemSetting::query()->find(1)?->default_borrower_status ?? 'Active';
             $borrower->save();
             ActivityLog::query()->create([
                 'user_id' => $borrower->getKey(),
@@ -65,10 +71,16 @@ class BorrowerRegistrationController extends Controller
                 'description' => "Created borrower account {$borrower->borrower_id}.",
                 'created_at' => now(),
             ]);
+            $notifications->sendToAdmins(
+                'new_borrower_registration',
+                'New borrower registration',
+                "{$borrower->name} registered as borrower {$borrower->borrower_id}.",
+                'borrower-registered-'.$borrower->getKey(),
+            );
         }, 3);
 
         return redirect()
-            ->route('borrower.login')
+            ->route('login')
             ->with('status', 'Account created successfully! Please sign in with your username and access code.');
     }
 }

@@ -16,6 +16,9 @@ const statusFilter = ref('All');
 const formOpen = ref(false);
 const editing = ref(null);
 const deleteTarget = ref(null);
+const deleteError = ref('');
+const formError = ref('');
+const saveConfirmOpen = ref(false);
 const viewTarget = ref(null);
 
 const form = reactive({ name: '', description: '', status: 'Active' });
@@ -33,21 +36,57 @@ const bookCount = (name) => state.books.filter((b) => b.category === name).lengt
 
 const openAdd = () => {
     editing.value = null;
+    formError.value = '';
     Object.assign(form, { name: '', description: '', status: 'Active' });
     formOpen.value = true;
 };
 
 const openEdit = (cat) => {
     editing.value = cat;
+    formError.value = '';
     Object.assign(form, { name: cat.name, description: cat.description, status: cat.status });
     formOpen.value = true;
 };
 
 const save = () => {
-    if (!form.name.trim()) return;
-    if (editing.value) updateCategory(editing.value.id, { ...form });
-    else addCategory({ ...form });
+    const name = form.name.trim();
+    if (!name) {
+        formError.value = 'Enter a category name.';
+        return;
+    }
+    if (state.categoryRecords.some((category) =>
+        category.name.toLowerCase() === name.toLowerCase() && category.id !== editing.value?.id
+    )) {
+        formError.value = 'A category with this name already exists.';
+        return;
+    }
+
+    form.name = name;
+    if (editing.value) {
+        saveConfirmOpen.value = true;
+        return;
+    }
+
+    addCategory({ ...form });
     formOpen.value = false;
+};
+
+const confirmSave = () => {
+    if (!editing.value) return;
+    updateCategory(editing.value.id, { ...form });
+    saveConfirmOpen.value = false;
+    formOpen.value = false;
+};
+
+const confirmDelete = () => {
+    if (!deleteTarget.value) return;
+    if (bookCount(deleteTarget.value.name) > 0) {
+        deleteError.value = 'This category has books assigned to it and cannot be deleted.';
+        return;
+    }
+    deleteCategory(deleteTarget.value.id);
+    deleteTarget.value = null;
+    deleteError.value = '';
 };
 </script>
 
@@ -99,7 +138,7 @@ const save = () => {
                             <td class="px-4 py-3 text-right space-x-1.5">
                                 <button type="button" @click="viewTarget = cat" class="rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold">View</button>
                                 <button type="button" @click="openEdit(cat)" class="rounded-lg border border-stone-200 px-2 py-1 text-xs font-semibold text-[#1B4332]">Edit</button>
-                                <button type="button" @click="deleteTarget = cat" class="rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">Delete</button>
+                                <button type="button" @click="deleteTarget = cat; deleteError = ''" class="rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">Delete</button>
                             </td>
                         </tr>
                     </tbody>
@@ -113,7 +152,11 @@ const save = () => {
                     <h3 class="font-serif text-lg font-semibold">{{ editing ? 'Edit Category' : 'Add Category' }}</h3>
                     <button type="button" @click="formOpen = false"><X class="h-4 w-4 text-gray-400" /></button>
                 </div>
-                <div><label class="block text-xs font-medium mb-1">Category Name</label><input v-model="form.name" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" /></div>
+                <div>
+                    <label class="block text-xs font-medium mb-1">Category Name</label>
+                    <input v-model="form.name" required maxlength="100" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
+                    <p v-if="formError" role="alert" class="mt-1 text-xs text-red-600">{{ formError }}</p>
+                </div>
                 <div><label class="block text-xs font-medium mb-1">Description</label><textarea v-model="form.description" rows="2" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" /></div>
                 <div>
                     <label class="block text-xs font-medium mb-1">Status</label>
@@ -123,13 +166,33 @@ const save = () => {
                     </select>
                 </div>
                 <div class="flex justify-end gap-2">
-                    <button type="button" @click="formOpen = false" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold">Cancel</button>
+                    <button type="button" @click="formOpen = false; saveConfirmOpen = false" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold">Cancel</button>
                     <button type="button" @click="save" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white">Save</button>
                 </div>
             </div>
         </div>
 
         <ConfirmModal :open="!!viewTarget" :title="viewTarget?.name || ''" :message="`${viewTarget?.description || ''} (${bookCount(viewTarget?.name)} book titles)`" confirm-label="Close" @close="viewTarget = null" @confirm="viewTarget = null" />
-        <ConfirmModal :open="!!deleteTarget" title="Delete Category" :message="`Delete category '${deleteTarget?.name}'?`" confirm-label="Delete" danger @close="deleteTarget = null" @confirm="deleteCategory(deleteTarget.id); deleteTarget = null" />
+        <ConfirmModal
+            :open="saveConfirmOpen"
+            title="Save category changes?"
+            :record-name="editing?.name"
+            :description="`Save the updated name, description, and status for this category?`"
+            confirm-label="Save Changes"
+            variant="warning"
+            @close="saveConfirmOpen = false"
+            @confirm="confirmSave"
+        />
+        <ConfirmModal
+            :open="!!deleteTarget"
+            title="Delete Category?"
+            :record-name="deleteTarget?.name"
+            description="Categories with assigned books cannot be deleted."
+            confirm-label="Delete Category"
+            variant="destructive"
+            :error="deleteError"
+            @close="deleteTarget = null; deleteError = ''"
+            @confirm="confirmDelete"
+        />
     </AdminLayout>
 </template>

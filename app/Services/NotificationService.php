@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\Book;
 use App\Models\User;
 use App\Models\UserNotification;
 use App\Models\UserSetting;
+use App\Models\SystemSetting;
 
 class NotificationService
 {
@@ -15,13 +17,19 @@ class NotificationService
         string $message,
         string $eventKey,
     ): void {
-        $preferences = UserSetting::query()->whereKey($user->getKey())->value('notification_preferences') ?? [];
+        $preferences = UserSetting::query()->find($user->getKey())?->effectiveNotificationPreferences()
+            ?? UserSetting::DEFAULT_NOTIFICATION_PREFERENCES;
 
-        if (is_string($preferences)) {
-            $preferences = json_decode($preferences, true) ?? [];
-        }
+        $preferenceKey = match ($type) {
+            'borrowing' => 'borrowing_request_updates',
+            'returns' => 'return_request_updates',
+            'reminders' => 'due_date_reminders',
+            'fines' => 'fine_notifications',
+            default => $type,
+        };
 
-        if (($preferences[$type] ?? true) === false) {
+        if (! in_array($type, ['account_security', 'security'], true)
+            && ($preferences[$preferenceKey] ?? true) === false) {
             return;
         }
 
@@ -38,15 +46,44 @@ class NotificationService
 
     public function sendToAdmins(string $type, string $title, string $message, string $eventKey): void
     {
+        $preferenceKey = match ($type) {
+            'borrowing' => 'new_borrowing_requests',
+            'returns' => 'new_return_requests',
+            default => $type,
+        };
+        $preferences = SystemSetting::query()->find(1)?->admin_notification_preferences ?? [];
+
+        if (($preferences[$preferenceKey] ?? true) === false) {
+            return;
+        }
+
         User::query()
             ->where('role', User::ROLE_ADMIN)
             ->orderBy('id')
-            ->each(fn (User $admin) => $this->send(
-                $admin,
-                $type,
-                $title,
-                $message,
-                $eventKey.'-admin-'.$admin->getKey(),
-            ));
+            ->each(function (User $admin) use ($type, $title, $message, $eventKey): void {
+                UserNotification::query()->firstOrCreate(
+                    ['event_key' => $eventKey.'-admin-'.$admin->getKey()],
+                    [
+                        'user_id' => $admin->getKey(),
+                        'type' => $type,
+                        'title' => $title,
+                        'message' => $message,
+                    ],
+                );
+            });
+    }
+
+    public function notifyLowInventory(Book $book, string $eventKey): void
+    {
+        $threshold = SystemSetting::query()->find(1)?->low_stock_threshold ?? 5;
+
+        if ($book->available_copies <= $threshold) {
+            $this->sendToAdmins(
+                'low_book_inventory',
+                'Low book inventory',
+                "\"{$book->title}\" has {$book->available_copies} available copies.",
+                $eventKey,
+            );
+        }
     }
 }

@@ -58,6 +58,10 @@
 }
 
 @layer base {
+    :root {
+        color-scheme: light;
+    }
+
     html,
     body {
         background-color: #F8F5EE;

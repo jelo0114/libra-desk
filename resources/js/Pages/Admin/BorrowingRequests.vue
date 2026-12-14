@@ -19,6 +19,8 @@ const search = ref('');
 const statusFilter = ref('All');
 const dateFilter = ref('');
 const detailRequest = ref(null);
+const approveTarget = ref(null);
+const rejectConfirmOpen = ref(false);
 const rejectTarget = ref(null);
 const releaseTarget = ref(null);
 const rejectReason = ref('');
@@ -63,14 +65,27 @@ const act = (request, action, data = {}, onError = null, onSuccess = null) => {
     });
 };
 
-const approve = (request) => act(request, 'approve');
+const approve = (request) => {
+    actionError.value = '';
+    approveTarget.value = request;
+};
 
-const confirmReject = () => {
+const confirmApprove = () => {
+    if (!approveTarget.value || processingId.value !== null) return;
+    act(approveTarget.value, 'approve', {}, null, () => { approveTarget.value = null; });
+};
+
+const prepareReject = () => {
     if (!rejectTarget.value || !rejectReason.value.trim()) {
         rejectError.value = 'Enter a rejection reason.';
         return;
     }
 
+    rejectConfirmOpen.value = true;
+};
+
+const confirmReject = () => {
+    if (!rejectTarget.value || processingId.value !== null) return;
     act(
         rejectTarget.value,
         'reject',
@@ -79,6 +94,7 @@ const confirmReject = () => {
             rejectError.value = errors.reason || errors.request || 'Unable to reject this request.';
         },
         () => {
+            rejectConfirmOpen.value = false;
             rejectTarget.value = null;
             rejectReason.value = '';
             rejectError.value = '';
@@ -216,12 +232,26 @@ useInertiaPolling(['summary', 'requests'], {
             title="Confirm Book Release"
             :message="`Confirm that '${releaseTarget?.bookTitle}' has been physically released to ${releaseTarget?.borrowerName}? This creates the borrowing transaction without deducting inventory again.`"
             confirm-label="Confirm Release"
+            variant="success"
+            :loading="processingId !== null"
+            :error="actionError"
             @close="releaseTarget = null"
             @confirm="confirmRelease"
         />
-
+        <ConfirmModal
+            :open="!!approveTarget"
+            title="Approve borrowing request?"
+            :record-name="approveTarget?.bookTitle"
+            :description="`Approve ${approveTarget?.borrowerName}'s request ${approveTarget?.requestId}? This reserves available copies for the borrower.`"
+            confirm-label="Approve Request"
+            variant="success"
+            :loading="processingId !== null"
+            :error="actionError"
+            @close="approveTarget = null"
+            @confirm="confirmApprove"
+        />
         <div v-if="rejectTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @submit.prevent="confirmReject">
+            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @submit.prevent="prepareReject">
                 <h3 class="font-serif text-lg font-semibold text-[#1B4332]">{{ rejectTarget.status === 'Approved' ? 'Cancel Reserved Request' : 'Reject Borrowing Request' }}</h3>
                 <p class="mt-1 text-xs text-gray-600">{{ rejectTarget.requestId }} · {{ rejectTarget.bookTitle }}</p>
                 <label for="request-rejection-reason" class="mt-4 block text-xs font-medium text-gray-700">Reason *</label>
@@ -233,5 +263,17 @@ useInertiaPolling(['summary', 'requests'], {
                 </div>
             </form>
         </div>
+        <ConfirmModal
+            :open="rejectConfirmOpen"
+            :title="rejectTarget?.status === 'Approved' ? 'Cancel reserved request?' : 'Reject borrowing request?'"
+            :record-name="rejectTarget?.requestId"
+            :description="`This will notify ${rejectTarget?.borrowerName} that the request was ${rejectTarget?.status === 'Approved' ? 'cancelled' : 'rejected'}. Reason: ${rejectReason}`"
+            :confirm-label="rejectTarget?.status === 'Approved' ? 'Cancel Reservation' : 'Reject Request'"
+            variant="destructive"
+            :loading="processingId !== null"
+            :error="rejectError"
+            @close="rejectConfirmOpen = false"
+            @confirm="confirmReject"
+        />
     </AdminLayout>
 </template>

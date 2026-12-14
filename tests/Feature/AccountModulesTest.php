@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ActivityLog;
+use App\Models\SystemSetting;
 use App\Models\User;
 use App\Models\UserNotification;
 use App\Models\UserSetting;
@@ -145,6 +146,103 @@ class AccountModulesTest extends TestCase
         $borrower = User::factory()->create();
 
         $this->actingAs($borrower)->get('/admin_dashboard/settings')->assertForbidden();
+        $this->actingAs($borrower)->put('/admin_dashboard/settings', [])->assertForbidden();
+        $this->actingAs($borrower)
+            ->put('/admin_dashboard/settings/notifications', [])
+            ->assertForbidden();
+        $this->actingAs($borrower)
+            ->put('/admin_dashboard/settings/policies', [])
+            ->assertForbidden();
+    }
+
+    public function test_saved_dark_preferences_are_ignored_and_theme_updates_are_disabled(): void
+    {
+        $borrower = User::factory()->create([
+            'role' => User::ROLE_BORROWER,
+        ]);
+        $settings = UserSetting::query()->create([
+            'user_id' => $borrower->getKey(),
+            'account_preferences' => [
+                ...UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
+                'appearance' => 'dark',
+            ],
+            'notification_preferences' => UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+        ]);
+
+        $this->actingAs($borrower)->get('/borrower_dashboard/settings')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Borrower/Settings')
+                ->missing('accountSettings.appearance')
+                ->missing('userSettings.accountPreferences.appearance')
+            );
+        $this->actingAs($borrower)
+            ->put('/account/appearance', ['appearance' => 'light'])
+            ->assertNotFound();
+        $this->assertSame('dark', $settings->fresh()->account_preferences['appearance']);
+    }
+
+    public function test_notification_settings_can_be_saved_and_reset_without_changing_appearance(): void
+    {
+        $borrower = User::factory()->create();
+        UserSetting::query()->create([
+            'user_id' => $borrower->getKey(),
+            'account_preferences' => ['appearance' => 'dark'],
+            'notification_preferences' => UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+        ]);
+
+        $this->actingAs($borrower)
+            ->put('/borrower_dashboard/settings/notifications', [
+                'notifications' => [
+                    ...UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+                    'library_announcements' => false,
+                ],
+            ])
+            ->assertSessionHas('status');
+
+        $settings = UserSetting::query()->findOrFail($borrower->getKey());
+        $this->assertFalse($settings->notification_preferences['library_announcements']);
+        $this->assertSame('dark', $settings->account_preferences['appearance']);
+
+        $this->actingAs($borrower)
+            ->post('/borrower_dashboard/settings/notifications/reset')
+            ->assertSessionHas('status');
+
+        $settings->refresh();
+        $this->assertEquals(UserSetting::DEFAULT_NOTIFICATION_PREFERENCES, $settings->notification_preferences);
+        $this->assertSame('dark', $settings->account_preferences['appearance']);
+    }
+
+    public function test_notification_preferences_gate_optional_updates_but_keep_security_notifications(): void
+    {
+        $borrower = User::factory()->create();
+        $admin = User::factory()->admin()->create();
+        UserSetting::query()->create([
+            'user_id' => $borrower->getKey(),
+            'account_preferences' => UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
+            'notification_preferences' => [
+                ...UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+                'borrowing_request_updates' => false,
+            ],
+        ]);
+        $systemSettings = SystemSetting::query()->findOrFail(1);
+        $systemSettings->admin_notification_preferences = ['new_borrowing_requests' => false];
+        $systemSettings->save();
+
+        $notifications = app(NotificationService::class);
+        $notifications->send($borrower, 'borrowing', 'Request update', 'A request changed.', 'optional-update');
+        $notifications->send($borrower, 'account_security', 'Security alert', 'Password changed.', 'security-update');
+        $notifications->sendToAdmins('borrowing', 'New request', 'A request was submitted.', 'admin-request');
+
+        $this->assertDatabaseMissing('user_notifications', ['event_key' => 'optional-update']);
+        $this->assertDatabaseHas('user_notifications', [
+            'user_id' => $borrower->getKey(),
+            'event_key' => 'security-update',
+        ]);
+        $this->assertDatabaseMissing('user_notifications', [
+            'user_id' => $admin->getKey(),
+            'event_key' => 'admin-request-admin-'.$admin->getKey(),
+        ]);
     }
 
     public function test_borrower_preferences_are_persisted_and_respected(): void
@@ -172,7 +270,11 @@ class AccountModulesTest extends TestCase
             ],
         ])->assertSessionHas('status');
 
-        $this->assertDatabaseCount('activity_logs', 1);
+        $this->assertSame(
+            1,
+            ActivityLog::query()->where('user_id', $borrower->getKey())->count(),
+            'Idempotent preference saves should create one audit entry for this account.',
+        );
 
         $this->assertSame(
             ['compact_layout' => true],

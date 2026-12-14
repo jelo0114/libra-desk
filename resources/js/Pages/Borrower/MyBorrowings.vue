@@ -78,9 +78,13 @@ useInertiaPolling(['borrowings'], { enabled: () => !isSubmitting.value });
 
         <ConfirmModal
             :open="!!returnTarget"
-            title="Request Book Return"
-            :message="`Submit a return request for '${returnTarget?.bookTitle}'? The book remains active until an administrator inspects and confirms its return.`"
+            title="Submit return request?"
+            :record-name="returnTarget?.transactionId"
+            :description="`Request to return '${returnTarget?.bookTitle}'. It remains active until an administrator inspects and confirms the return.`"
             confirm-label="Submit Return Request"
+            variant="warning"
+            :loading="isSubmitting"
+            :error="requestError"
             @close="returnTarget = null"
             @confirm="submitReturnRequest"
         />

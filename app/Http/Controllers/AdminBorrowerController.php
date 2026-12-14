@@ -74,7 +74,7 @@ class AdminBorrowerController extends Controller
                 'regex:/^[a-zA-Z0-9._-]+$/',
                 Rule::unique('users', 'username')->ignore($user->getKey()),
             ],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', 'max:20', 'regex:/^(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]$/'],
         ]);
         $validated['name'] = trim($validated['name']);
         $validated['username'] = trim($validated['username']);

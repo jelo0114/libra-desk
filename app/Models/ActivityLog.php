@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['user_id', 'action', 'description', 'created_at'])]
+#[Fillable(['user_id', 'action', 'description', 'metadata', 'created_at'])]
 class ActivityLog extends Model
 {
     public const UPDATED_AT = null;
@@ -15,6 +15,7 @@ class ActivityLog extends Model
     {
         return [
             'created_at' => 'datetime',
+            'metadata' => 'array',
         ];
     }
 

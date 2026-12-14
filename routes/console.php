@@ -9,5 +9,5 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('libra:send-borrowing-reminders')
-    ->dailyAt('08:00')
+    ->everyMinute()
     ->timezone('Asia/Manila');

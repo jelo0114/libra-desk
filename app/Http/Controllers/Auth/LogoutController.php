@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 
 class LogoutController extends Controller
 {
@@ -15,19 +15,15 @@ class LogoutController extends Controller
      */
     public function __invoke(Request $request): RedirectResponse
     {
-        $user = $request->user();
-
-        Auth::guard('web')->logout();
+        $guard = Auth::guard('web');
+        $guard->logout();
+        Cookie::queue(Cookie::forget($guard->getRecallerName()));
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        $loginRoute = $user instanceof User && $user->isAdmin()
-            ? 'login'
-            : 'borrower.login';
-
         return redirect()
-            ->route($loginRoute)
+            ->route('login')
             ->with('status', 'You have been signed out securely.');
     }
 }

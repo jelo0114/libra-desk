@@ -3,6 +3,8 @@ import laravel from 'laravel-vite-plugin';
 import tailwindcss from '@tailwindcss/vite';
 import vue from '@vitejs/plugin-vue';
 
+const ip = '192.168.203.5'; // change to your IPv4 from ipconfig
+
 export default defineConfig({
     plugins: [
         laravel({
@@ -20,8 +22,11 @@ export default defineConfig({
         tailwindcss(),
     ],
     server: {
-        watch: {
-            ignored: ['**/storage/framework/views/**'],
-        },
+        host: '0.0.0.0',
+        port: 5173,
+        strictPort: true,
+        cors: true,
+        origin: `http://${ip}:5173`,
+        hmr: { host: ip },
     },
 });

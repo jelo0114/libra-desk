@@ -56,11 +56,28 @@ class HandleInertiaRequests extends Middleware
             'unreadNotificationsCount' => $user
                 ? UserNotification::query()->where('user_id', $user->getKey())->whereNull('read_at')->count()
                 : 0,
+            'notificationsPreview' => $user
+                ? UserNotification::query()
+                    ->where('user_id', $user->getKey())
+                    ->latest('created_at')
+                    ->limit(5)
+                    ->get(['id', 'title', 'message', 'read_at', 'created_at'])
+                    ->map(fn (UserNotification $notification): array => [
+                        'id' => $notification->getKey(),
+                        'title' => $notification->title,
+                        'message' => $notification->message,
+                        'read' => $notification->read_at !== null,
+                        'createdAt' => $notification->created_at?->timezone('Asia/Manila')->format('m/d/Y h:i A'),
+                    ])
+                    ->all()
+                : [],
             'userSettings' => $user ? [
-                'accountPreferences' => $settings?->account_preferences ?? [],
+                'accountPreferences' => $settings?->effectiveAccountPreferences()
+                    ?? \App\Models\UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
             ] : null,
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
+                'rememberedLogin' => fn () => $request->session()->get('auth.remembered_login'),
             ],
         ];
     }

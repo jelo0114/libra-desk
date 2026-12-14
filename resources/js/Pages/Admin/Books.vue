@@ -43,16 +43,26 @@ const viewMode = ref(
 const pageNum = ref(1);
 const perPage = 5;
 const formOpen = ref(false);
+const saveConfirmOpen = ref(false);
+const saveProcessing = ref(false);
 const editingBook = ref(null);
 const formMode = ref('new');
 const existingBook = ref(null);
+const isbnGenerationLoading = ref(false);
+const isbnGenerationError = ref('');
 const isbnLookupLoading = ref(false);
 const isbnLookupMessage = ref('');
 const isbnLookupError = ref('');
+let isbnGenerationRequest = 0;
+let isbnLookupRequest = 0;
+let isbnLookupTimer = null;
 const viewBook = ref(null);
 const deleteTarget = ref(null);
+const deleteProcessing = ref(false);
 const repairTarget = ref(null);
+const repairProcessing = ref(false);
 const formError = ref('');
+const formErrors = ref({});
 const deleteError = ref('');
 const repairError = ref('');
 const coverPreview = ref(null);
@@ -130,6 +140,16 @@ const resetForm = () => {
 };
 
 const closeForm = () => {
+    saveConfirmOpen.value = false;
+    isbnGenerationRequest += 1;
+    isbnLookupRequest += 1;
+    if (isbnLookupTimer !== null) {
+        clearTimeout(isbnLookupTimer);
+        isbnLookupTimer = null;
+    }
+
+    isbnGenerationLoading.value = false;
+    isbnLookupLoading.value = false;
     if (coverPreview.value?.startsWith('blob:')) {
         URL.revokeObjectURL(coverPreview.value);
     }
@@ -140,6 +160,8 @@ const closeForm = () => {
 
     coverPreview.value = null;
     formOpen.value = false;
+    formErrors.value = {};
+    formError.value = '';
 };
 
 const generateBookCode = () => {
@@ -149,11 +171,49 @@ const generateBookCode = () => {
     return `LD-BK-${uuid.replace(/-/g, '').toUpperCase()}`;
 };
 
+const generateNewIsbn = async () => {
+    const requestId = ++isbnGenerationRequest;
+    isbnGenerationError.value = '';
+    form.isbn = '';
+    isbnGenerationLoading.value = true;
+
+    try {
+        const response = await fetch('/admin_dashboard/books/isbn/generate', {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(result.message || 'Unable to generate an ISBN.');
+        }
+
+        if (requestId !== isbnGenerationRequest || !formOpen.value || formMode.value !== 'new') {
+            return;
+        }
+
+        if (typeof result.isbn !== 'string' || !/^[0-9]{10,11}$/.test(result.isbn)) {
+            throw new Error('The server returned an invalid ISBN. Please try again.');
+        }
+
+        form.isbn = result.isbn;
+    } catch (error) {
+        if (requestId === isbnGenerationRequest) {
+            isbnGenerationError.value = error instanceof Error ? error.message : 'Unable to generate an ISBN.';
+        }
+    } finally {
+        if (requestId === isbnGenerationRequest) {
+            isbnGenerationLoading.value = false;
+        }
+    }
+};
+
 const openAdd = (mode = 'new') => {
     editingBook.value = null;
     formMode.value = mode;
     existingBook.value = null;
     formError.value = '';
+    isbnGenerationError.value = '';
     isbnLookupMessage.value = '';
     isbnLookupError.value = '';
     closeForm();
@@ -161,6 +221,9 @@ const openAdd = (mode = 'new') => {
     form.book_mode = mode;
     form.book_code = generateBookCode();
     formOpen.value = true;
+    if (mode === 'new') {
+        void generateNewIsbn();
+    }
 };
 
 const openEdit = (book) => {
@@ -169,6 +232,9 @@ const openEdit = (book) => {
     formMode.value = 'edit';
     existingBook.value = null;
     formError.value = '';
+    isbnGenerationError.value = '';
+    isbnLookupError.value = '';
+    isbnLookupMessage.value = '';
     Object.assign(form, {
         book_code: book.bookCode,
         book_mode: 'edit',
@@ -187,11 +253,27 @@ const openEdit = (book) => {
 };
 
 const handleIsbnInput = () => {
+    isbnLookupRequest += 1;
+    if (isbnLookupTimer !== null) {
+        clearTimeout(isbnLookupTimer);
+        isbnLookupTimer = null;
+    }
+
     existingBook.value = null;
+    isbnLookupLoading.value = false;
     isbnLookupMessage.value = '';
     isbnLookupError.value = '';
     if (formMode.value === 'existing') {
         form.book_code = generateBookCode();
+
+        if (/^[0-9]{10,11}$/.test(form.isbn)) {
+            const isbn = form.isbn;
+            isbnLookupTimer = setTimeout(() => {
+                if (form.isbn === isbn && formMode.value === 'existing') {
+                    void lookupExistingIsbn();
+                }
+            }, 350);
+        }
     }
 };
 
@@ -208,26 +290,43 @@ const changeExistingIsbn = () => {
     form.replacement_cost = 0;
     form.cover_image = null;
     coverPreview.value = null;
+    isbnLookupRequest += 1;
+    if (isbnLookupTimer !== null) {
+        clearTimeout(isbnLookupTimer);
+        isbnLookupTimer = null;
+    }
+    isbnLookupLoading.value = false;
     isbnLookupMessage.value = '';
     isbnLookupError.value = '';
 };
 
 const lookupExistingIsbn = async () => {
+    if (isbnLookupTimer !== null) {
+        clearTimeout(isbnLookupTimer);
+        isbnLookupTimer = null;
+    }
+
+    const requestId = ++isbnLookupRequest;
+    const isbn = form.isbn;
     isbnLookupError.value = '';
     isbnLookupMessage.value = '';
 
-    if (form.isbn.trim() === '') {
-        isbnLookupError.value = 'Enter an ISBN to look up.';
+    if (!/^[0-9]{10,11}$/.test(isbn)) {
+        isbnLookupError.value = 'ISBN must contain 10 or 11 digits only.';
         return;
     }
 
     isbnLookupLoading.value = true;
     try {
-        const response = await fetch(`/admin_dashboard/books/isbn?isbn=${encodeURIComponent(form.isbn)}`, {
+        const response = await fetch(`/admin_dashboard/books/isbn?isbn=${encodeURIComponent(isbn)}`, {
             headers: { Accept: 'application/json' },
             credentials: 'same-origin',
         });
         const result = await response.json();
+
+        if (requestId !== isbnLookupRequest || form.isbn !== isbn) {
+            return;
+        }
 
         if (!response.ok) {
             isbnLookupError.value = Object.values(result.errors || {}).flat()[0] || 'Unable to look up this ISBN.';
@@ -236,8 +335,7 @@ const lookupExistingIsbn = async () => {
 
         if (!result.exists) {
             existingBook.value = null;
-            form.book_code = generateBookCode();
-            isbnLookupMessage.value = 'No matching ISBN found. Complete the details to register this book.';
+            isbnLookupError.value = 'No book with this ISBN exists. Use Add Book to register a new title.';
             return;
         }
 
@@ -256,10 +354,17 @@ const lookupExistingIsbn = async () => {
         });
         coverPreview.value = result.book.coverImageUrl;
         isbnLookupMessage.value = 'Existing book found. Added copies will update its inventory without creating a duplicate.';
-    } catch {
-        isbnLookupError.value = 'The ISBN lookup failed. Check your connection and try again.';
+    } catch (error) {
+        if (requestId === isbnLookupRequest) {
+            isbnLookupError.value = error instanceof Error
+                ? error.message
+                : 'The ISBN lookup failed. Check your connection and try again.';
+        }
     } finally {
-        isbnLookupLoading.value = false;
+        if (requestId === isbnLookupRequest) {
+            isbnLookupLoading.value = false;
+            isbnLookupTimer = null;
+        }
     }
 };
 
@@ -290,10 +395,52 @@ const clearCoverUpload = () => {
 };
 
 const handleSaveError = (errors) => {
+    formErrors.value = errors;
     formError.value = Object.values(errors)[0] || 'Unable to save this book.';
 };
 
+const validateBookForm = () => {
+    const errors = {};
+    const copies = Number(form.total_copies);
+    const replacementCost = Number(form.replacement_cost);
+    const publicationYear = form.publication_year === '' ? null : Number(form.publication_year);
+    const allowedCoverTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+    if (!existingBook.value && !form.title.trim()) errors.title = 'Enter a book title.';
+    if (!existingBook.value && !form.author.trim()) errors.author = 'Enter an author name.';
+    if (!form.category_id) errors.category_id = 'Select a category.';
+    if (!/^[0-9]{10,11}$/.test(form.isbn)) errors.isbn = 'ISBN must contain 10 or 11 digits.';
+    if (!Number.isInteger(copies) || copies < (editingBook.value ? 0 : 1)) {
+        errors.total_copies = `Enter a whole number of at least ${editingBook.value ? 0 : 1}.`;
+    }
+    if (!Number.isFinite(replacementCost) || replacementCost < 0 || replacementCost > 99999999.99) {
+        errors.replacement_cost = 'Enter a valid non-negative replacement cost.';
+    }
+    if (publicationYear !== null
+        && (!Number.isInteger(publicationYear) || publicationYear < 1901 || publicationYear > 2155)) {
+        errors.publication_year = 'Enter a valid publication year between 1901 and 2155.';
+    }
+    if (form.cover_image
+        && (!allowedCoverTypes.includes(form.cover_image.type) || form.cover_image.size > 5 * 1024 * 1024)) {
+        errors.cover_image = 'Choose a JPG, PNG, or WebP image no larger than 5 MB.';
+    }
+    if (formMode.value === 'existing' && !existingBook.value) {
+        errors.isbn = 'Look up an existing book before adding copies.';
+    }
+
+    formErrors.value = errors;
+    formError.value = Object.values(errors)[0] || '';
+
+    return Object.keys(errors).length === 0;
+};
+
 const saveBook = () => {
+    if (saveProcessing.value || !validateBookForm()) return;
+    saveConfirmOpen.value = true;
+};
+
+const confirmSaveBook = () => {
+    if (saveProcessing.value || !saveConfirmOpen.value) return;
     formError.value = '';
     const data = {
         ...form,
@@ -305,11 +452,16 @@ const saveBook = () => {
         total_copies: Number(form.total_copies),
         replacement_cost: Number(form.replacement_cost),
     };
+    saveProcessing.value = true;
     const options = {
         onSuccess: () => {
+            saveConfirmOpen.value = false;
             closeForm();
         },
         onError: handleSaveError,
+        onFinish: () => {
+            saveProcessing.value = false;
+        },
     };
 
     if (editingBook.value) {
@@ -320,8 +472,9 @@ const saveBook = () => {
 };
 
 const confirmDelete = () => {
-    if (!deleteTarget.value) return;
+    if (!deleteTarget.value || deleteProcessing.value) return;
 
+    deleteProcessing.value = true;
     router.delete(`/admin_dashboard/books/${deleteTarget.value.id}`, {
         onSuccess: () => {
             deleteTarget.value = null;
@@ -330,12 +483,14 @@ const confirmDelete = () => {
         onError: (errors) => {
             deleteError.value = errors.book || 'Unable to delete this book.';
         },
+        onFinish: () => { deleteProcessing.value = false; },
     });
 };
 
 const confirmRepair = () => {
-    if (!repairTarget.value) return;
+    if (!repairTarget.value || repairProcessing.value) return;
 
+    repairProcessing.value = true;
     router.post(`/admin_dashboard/books/${repairTarget.value.id}/restore-damaged`, {}, {
         preserveScroll: true,
         onSuccess: () => {
@@ -345,6 +500,7 @@ const confirmRepair = () => {
         onError: (errors) => {
             repairError.value = errors.book || 'Unable to restore this copy.';
         },
+        onFinish: () => { repairProcessing.value = false; },
     });
 };
 </script>
@@ -560,14 +716,15 @@ const confirmRepair = () => {
 
         <!-- Add/Edit Book Modal -->
         <div v-if="formOpen" class="fixed inset-0 z-50 overflow-y-auto bg-black/40 p-4">
-            <form class="mx-auto my-8 w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl sm:p-6" @submit.prevent="saveBook">
+            <form class="mx-auto my-8 w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl sm:p-6" novalidate @submit.prevent="saveBook">
                 <div class="flex items-center justify-between mb-4">
                     <h3 class="font-serif text-lg font-semibold">
                         {{ editingBook ? 'Edit Book' : (formMode === 'existing' ? 'Add Existing Book' : 'Add New Book') }}
                     </h3>
-                    <button type="button" aria-label="Close book form" @click="closeForm"><X class="h-4 w-4 text-gray-400" /></button>
+                    <button type="button" aria-label="Close book form" :disabled="saveProcessing" @click="closeForm"><X class="h-4 w-4 text-gray-400" /></button>
                 </div>
                 <p v-if="formError" class="mb-3 text-xs font-medium text-red-600">{{ formError }}</p>
+                <p v-if="isbnGenerationError" role="alert" class="mb-3 text-xs font-medium text-red-600">{{ isbnGenerationError }}</p>
                 <p v-if="isbnLookupError" role="alert" class="mb-3 text-xs font-medium text-red-600">{{ isbnLookupError }}</p>
                 <p v-if="isbnLookupMessage" role="status" class="mb-3 rounded-lg bg-[#D8F3DC]/50 px-3 py-2 text-xs text-[#1B4332]">{{ isbnLookupMessage }}</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
@@ -578,7 +735,28 @@ const confirmRepair = () => {
                     <div>
                         <label for="book-isbn" class="mb-1 block font-medium">ISBN</label>
                         <div class="flex gap-2">
-                            <input id="book-isbn" v-model="form.isbn" maxlength="20" :readonly="!!existingBook" @input="handleIsbnInput" class="min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
+                            <input
+                                id="book-isbn"
+                                v-model="form.isbn"
+                                maxlength="11"
+                                inputmode="numeric"
+                                autocomplete="off"
+                                :required="!editingBook"
+                                :pattern="editingBook ? undefined : '[0-9]{10,11}'"
+                                title="Enter 10 or 11 digits only."
+                                :readonly="(formMode === 'new' && !editingBook) || !!existingBook"
+                                @input="handleIsbnInput"
+                                class="min-w-0 flex-1 rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50"
+                            />
+                            <button
+                                v-if="formMode === 'new' && !editingBook"
+                                type="button"
+                                :disabled="isbnGenerationLoading"
+                                @click="generateNewIsbn"
+                                class="shrink-0 rounded-xl border border-stone-200 px-3 py-2 font-semibold text-[#1B4332] disabled:opacity-50"
+                            >
+                                {{ isbnGenerationLoading ? 'Generating…' : 'Generate ISBN' }}
+                            </button>
                             <button v-if="formMode === 'existing' && !existingBook" type="button" :disabled="isbnLookupLoading" @click="lookupExistingIsbn" class="shrink-0 rounded-xl border border-stone-200 px-3 py-2 font-semibold text-[#1B4332] disabled:opacity-50">
                                 {{ isbnLookupLoading ? 'Checking…' : 'Look Up' }}
                             </button>
@@ -586,32 +764,39 @@ const confirmRepair = () => {
                                 Change ISBN
                             </button>
                         </div>
+                        <p v-if="formErrors.isbn" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.isbn }}</p>
                     </div>
                     <div>
                         <label for="book-title" class="mb-1 block font-medium">Book Title *</label>
                         <input id="book-title" v-model="form.title" required maxlength="255" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
+                        <p v-if="formErrors.title" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.title }}</p>
                     </div>
                     <div>
                         <label for="book-author" class="mb-1 block font-medium">Author *</label>
                         <input id="book-author" v-model="form.author" required maxlength="255" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
+                        <p v-if="formErrors.author" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.author }}</p>
                     </div>
                     <div>
                         <label for="book-category" class="mb-1 block font-medium">Category *</label>
                         <select id="book-category" v-model="form.category_id" required :disabled="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 disabled:bg-stone-50">
                             <option v-for="category in props.categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                         </select>
+                        <p v-if="formErrors.category_id" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.category_id }}</p>
                     </div>
                     <div>
                         <label for="publication-year" class="mb-1 block font-medium">Publication Year</label>
                         <input id="publication-year" v-model="form.publication_year" type="number" min="1901" max="2155" :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
+                        <p v-if="formErrors.publication_year" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.publication_year }}</p>
                     </div>
                     <div>
                         <label for="total-copies" class="mb-1 block font-medium">{{ existingBook ? 'Additional Copies *' : 'Total Copies *' }}</label>
                         <input id="total-copies" v-model="form.total_copies" type="number" :min="editingBook ? 0 : 1" required class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                        <p v-if="formErrors.total_copies" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.total_copies }}</p>
                     </div>
                     <div>
                         <label for="replacement-cost" class="mb-1 block font-medium">Replacement Cost (PHP) *</label>
                         <input id="replacement-cost" v-model="form.replacement_cost" type="number" min="0" max="99999999.99" step="0.01" required :readonly="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 read-only:bg-stone-50" />
+                        <p v-if="formErrors.replacement_cost" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.replacement_cost }}</p>
                     </div>
                     <div class="sm:col-span-2">
                         <label for="cover-image" class="mb-1 block font-medium">Upload Cover Image</label>
@@ -625,6 +810,7 @@ const confirmRepair = () => {
                             class="block w-full rounded-xl border border-stone-200 px-3 py-2 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-[#D8F3DC] file:px-3 file:py-1.5 file:font-semibold file:text-[#1B4332]"
                         />
                         <p class="mt-1 text-[11px] text-gray-500">JPG, PNG, or WebP. Maximum file size: 5 MB.</p>
+                        <p v-if="formErrors.cover_image" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.cover_image }}</p>
                         <div v-if="coverPreview" class="mt-3 flex items-start gap-3">
                             <img :src="coverPreview" alt="Book cover preview" class="h-28 w-20 rounded-lg border border-stone-200 object-cover shadow-sm" />
                             <button
@@ -643,9 +829,13 @@ const confirmRepair = () => {
                     </div>
                 </div>
                 <div class="mt-5 flex justify-end gap-2">
-                    <button type="button" @click="closeForm" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold">Cancel</button>
-                    <button type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C]">
-                        {{ existingBook ? 'Add Copies' : (editingBook ? 'Save Changes' : 'Save Book') }}
+                    <button type="button" :disabled="saveProcessing" @click="closeForm" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold disabled:opacity-50">Cancel</button>
+                    <button
+                        type="submit"
+                        :disabled="saveProcessing || isbnGenerationLoading || (formMode === 'new' && !editingBook && !form.isbn) || (formMode === 'existing' && !existingBook)"
+                        class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {{ saveProcessing ? 'Saving…' : (existingBook ? 'Add Copies' : (editingBook ? 'Save Changes' : 'Save Book')) }}
                     </button>
                 </div>
             </form>
@@ -735,19 +925,40 @@ const confirmRepair = () => {
         </div>
 
         <ConfirmModal
+            :open="saveConfirmOpen"
+            :title="editingBook ? 'Save book changes?' : (existingBook ? 'Add copies to inventory?' : 'Add book?')"
+            :record-name="form.title"
+            :description="editingBook
+                ? 'Save the updated book details and inventory. Existing borrowing history will remain unchanged.'
+                : (existingBook ? `Add ${form.total_copies} copies of this existing book to inventory?` : 'Add this book to the library catalog?')"
+            :confirm-label="editingBook ? 'Save Changes' : (existingBook ? 'Add Copies' : 'Add Book')"
+            :variant="editingBook ? 'warning' : 'success'"
+            :loading="saveProcessing"
+            :error="formError"
+            @close="saveConfirmOpen = false"
+            @confirm="confirmSaveBook"
+        />
+        <ConfirmModal
             :open="!!deleteTarget"
-            title="Delete Book"
-            :message="`Delete '${deleteTarget?.title}' from inventory?`"
-            confirm-label="Delete"
-            danger
+            title="Delete Book?"
+            :record-name="deleteTarget?.title"
+            description="This removes the book from the catalog permanently. Books with borrowing history cannot be deleted."
+            confirm-label="Delete Book"
+            variant="destructive"
+            :loading="deleteProcessing"
+            :error="deleteError"
             @close="deleteTarget = null"
             @confirm="confirmDelete"
         />
         <ConfirmModal
             :open="!!repairTarget"
-            title="Restore Repaired Copy"
-            :message="`Restore one repaired copy of '${repairTarget?.title}' to available inventory?`"
+            title="Restore Repaired Copy?"
+            :record-name="repairTarget?.title"
+            description="This will increase available inventory by one repaired copy."
             confirm-label="Restore Copy"
+            variant="success"
+            :loading="repairProcessing"
+            :error="repairError"
             @close="repairTarget = null"
             @confirm="confirmRepair"
         />

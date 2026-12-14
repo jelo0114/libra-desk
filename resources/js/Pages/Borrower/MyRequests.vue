@@ -102,10 +102,13 @@ useInertiaPolling(['requests'], { enabled: () => !isCancelling.value });
         />
         <ConfirmModal
             :open="!!cancelTarget"
-            title="Cancel Borrowing Request"
-            :message="`Cancel request ${cancelTarget?.requestId} for '${cancelTarget?.bookTitle}'?`"
+            title="Cancel borrowing request?"
+            :record-name="cancelTarget?.requestId"
+            :description="`Cancel your request for '${cancelTarget?.bookTitle}'? This cannot be undone.`"
             confirm-label="Cancel Request"
-            danger
+            variant="destructive"
+            :loading="isCancelling"
+            :error="requestError"
             @close="cancelTarget = null"
             @confirm="cancelRequest"
         />

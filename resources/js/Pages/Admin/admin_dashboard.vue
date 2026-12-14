@@ -46,9 +46,12 @@ const basePrefix = computed(() =>
 const greetingName = computed(() => props.admin.name);
 const chartRange = ref(props.chartRange);
 const detailReq = ref(null);
+const approveTarget = ref(null);
 const rejectTarget = ref(null);
 const rejectReason = ref('');
 const rejectError = ref('');
+const actionError = ref('');
+const rejectConfirmOpen = ref(false);
 const processingAction = ref(null);
 
 watch(() => props.chartRange, (value) => {
@@ -130,18 +133,37 @@ const submitDashboardAction = (key, url, data = {}, onSuccess = null, onError = 
     router.post(url, data, options);
 };
 
-const approveRequest = (id) => {
-    submitDashboardAction(`request-${id}`, `${basePrefix.value}/requests/${id}/approve`);
+const confirmApprove = () => {
+    if (!approveTarget.value || processingAction.value) return;
+    const target = approveTarget.value;
+    actionError.value = '';
+    submitDashboardAction(
+        `request-${target.id}`,
+        `${basePrefix.value}/requests/${target.id}/approve`,
+        {},
+        () => { approveTarget.value = null; },
+        (errors) => { actionError.value = Object.values(errors)[0] || 'Unable to approve this request.'; }
+    );
+};
+
+const prepareReject = () => {
+    if (!rejectTarget.value) return;
+    if (!rejectReason.value.trim()) {
+        rejectError.value = 'Enter a rejection reason.';
+        return;
+    }
+    rejectConfirmOpen.value = true;
 };
 
 const confirmReject = () => {
-    if (!rejectTarget.value || !rejectReason.value.trim()) return;
+    if (!rejectTarget.value || !rejectReason.value.trim() || processingAction.value) return;
 
     submitDashboardAction(
         `request-${rejectTarget.value.id}`,
         `${basePrefix.value}/requests/${rejectTarget.value.id}/reject`,
         { reason: rejectReason.value.trim() },
         () => {
+            rejectConfirmOpen.value = false;
             rejectTarget.value = null;
             rejectReason.value = '';
             rejectError.value = '';
@@ -369,7 +391,7 @@ const confirmReject = () => {
                                         v-if="req.status === 'Pending'"
                                         type="button"
                                         :disabled="processingAction === `request-${req.id}`"
-                                        @click="approveRequest(req.id)"
+                                        @click="approveTarget = req; actionError = ''"
                                         class="rounded-lg bg-[#1B4332] px-2 py-1 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50"
                                     >
                                         Approve
@@ -472,8 +494,21 @@ const confirmReject = () => {
             @confirm="detailReq = null"
         />
 
-        <div v-if="rejectTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" @click.self="rejectTarget = null">
-            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @submit.prevent="confirmReject">
+        <ConfirmModal
+            :open="!!approveTarget"
+            title="Approve borrowing request?"
+            :record-name="approveTarget?.id"
+            :description="`Approve ${approveTarget?.borrowerName}'s request for '${approveTarget?.bookTitle}'?`"
+            confirm-label="Approve Request"
+            variant="success"
+            :loading="processingAction === `request-${approveTarget?.id}`"
+            :error="actionError"
+            @close="approveTarget = null"
+            @confirm="confirmApprove"
+        />
+
+        <div v-if="rejectTarget && !rejectConfirmOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" @click.self="rejectTarget = null">
+            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" novalidate @submit.prevent="prepareReject">
                 <h3 class="font-serif text-lg font-semibold text-[#1F2937]">Reject Request {{ rejectTarget.id }}</h3>
                 <label for="rejection-reason" class="mt-4 block text-sm font-medium text-[#1F2937]">Reason for rejection</label>
                 <textarea
@@ -489,7 +524,7 @@ const confirmReject = () => {
                 <div class="mt-4 flex justify-end gap-2">
                     <button
                         type="button"
-                        @click="rejectTarget = null; rejectReason = ''; rejectError = ''"
+                        @click="rejectTarget = null; rejectReason = ''; rejectError = ''; rejectConfirmOpen = false"
                         class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold"
                     >
                         Cancel
@@ -504,5 +539,17 @@ const confirmReject = () => {
                 </div>
             </form>
         </div>
+        <ConfirmModal
+            :open="rejectConfirmOpen"
+            title="Reject borrowing request?"
+            :record-name="rejectTarget?.id"
+            :description="`Reject ${rejectTarget?.borrowerName}'s request for '${rejectTarget?.bookTitle}'? Reason: ${rejectReason}`"
+            confirm-label="Reject Request"
+            variant="destructive"
+            :loading="processingAction === `request-${rejectTarget?.id}`"
+            :error="rejectError"
+            @close="rejectConfirmOpen = false"
+            @confirm="confirmReject"
+        />
     </AdminLayout>
 </template>

@@ -3,12 +3,15 @@ import { computed, ref } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import { Download, Printer } from 'lucide-vue-next';
+import fallbackLogo from '../../../../image/Magellan Logo.png';
 
 const props = defineProps({
     prototypeMode: { type: Boolean, default: false },
     categories: { type: Array, default: () => [] },
     generatedAt: { type: String, default: '' },
     reports: { type: Object, default: () => ({}) },
+    reportSettings: { type: Object, default: () => ({}) },
+    libraryInformation: { type: Object, default: () => ({}) },
 });
 
 const reportType = ref('Book Inventory Report');
@@ -16,6 +19,14 @@ const categoryFilter = ref('All');
 const statusFilter = ref('All');
 const startDate = ref('');
 const endDate = ref('');
+const isPrinting = ref(false);
+const isExporting = ref(false);
+const reportActionError = ref('');
+const dateRangeError = computed(() =>
+    startDate.value && endDate.value && startDate.value > endDate.value
+        ? 'Start date must be on or before the end date.'
+        : ''
+);
 
 const reportRows = computed(() => {
     const rows = props.reports[reportType.value] || [];
@@ -46,29 +57,56 @@ const availableStatuses = computed(() => {
 });
 
 const printReport = async () => {
-    await document.fonts.ready;
-    window.print();
+    if (dateRangeError.value || isPrinting.value) return;
+    isPrinting.value = true;
+    document.getElementById('libra-report-print-settings')?.remove();
+    const printSettings = document.createElement('style');
+    printSettings.id = 'libra-report-print-settings';
+    printSettings.textContent = `@page { size: ${props.reportSettings.paperSize || 'A4'} ${(props.reportSettings.orientation || 'Portrait').toLowerCase()}; margin: 14mm; }`;
+    document.head.appendChild(printSettings);
+    window.addEventListener('afterprint', () => printSettings.remove(), { once: true });
+    try {
+        await document.fonts.ready;
+        window.print();
+    } catch {
+        reportActionError.value = 'Unable to prepare the report for printing.';
+        printSettings.remove();
+    } finally {
+        isPrinting.value = false;
+    }
 };
 
 const exportCsv = () => {
-    if (!reportRows.value.length) return;
-    const cols = headers.value;
-    const csvLines = [
-        `"Libra Desk - ${reportType.value}"`,
-        `"Generated: ${props.generatedAt}"`,
-        '',
-        cols.map((c) => `"${c}"`).join(','),
-        ...reportRows.value.map((row) => cols.map((c) => `"${String(row[c] ?? '').replace(/"/g, '""')}"`).join(',')),
-        '',
-        '"Librarian\'s Signature: ___________________________"',
-    ];
-    const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `libra_desk_${reportType.value.toLowerCase().replace(/\s+/g, '_')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (dateRangeError.value || !reportRows.value.length || isExporting.value) return;
+    isExporting.value = true;
+    reportActionError.value = '';
+    try {
+        const cols = headers.value;
+        const csvLines = [
+            `"${String(props.reportSettings.header || 'Libra Desk').replace(/"/g, '""')}"`,
+            `"${String(props.libraryInformation.name || '').replace(/"/g, '""')}"`,
+            `"${String(props.libraryInformation.address || '').replace(/"/g, '""')}"`,
+            `"Generated: ${props.generatedAt}"`,
+            '',
+            cols.map((c) => `"${c}"`).join(','),
+            ...reportRows.value.map((row) => cols.map((c) => `"${String(row[c] ?? '').replace(/"/g, '""')}"`).join(',')),
+        ];
+        if (props.reportSettings.showSignatureSection) {
+            csvLines.push('', `"Librarian's Signature: ___________________________"`);
+            if (props.reportSettings.librarianName) csvLines.push(`"${String(props.reportSettings.librarianName).replace(/"/g, '""')}"`);
+        }
+        const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `libra_desk_${reportType.value.toLowerCase().replace(/\s+/g, '_')}.csv`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+        reportActionError.value = 'Unable to generate the report export.';
+    } finally {
+        window.setTimeout(() => { isExporting.value = false; }, 500);
+    }
 };
 </script>
 
@@ -115,19 +153,23 @@ const exportCsv = () => {
                 </div>
 
                 <div class="flex gap-2">
-                    <button type="button" @click="printReport" class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3.5 py-2 text-xs font-semibold hover:bg-stone-50">
-                        <Printer class="h-4 w-4" /> Print Report
+                    <button type="button" @click="printReport" :disabled="!!dateRangeError || isPrinting" class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3.5 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50">
+                        <Printer class="h-4 w-4" /> {{ isPrinting ? 'Preparing...' : 'Print Report' }}
                     </button>
-                    <button type="button" @click="exportCsv" :disabled="!reportRows.length" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
-                        <Download class="h-4 w-4" /> Export CSV
+                    <button type="button" @click="exportCsv" :disabled="!reportRows.length || !!dateRangeError || isExporting" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
+                        <Download class="h-4 w-4" /> {{ isExporting ? 'Preparing...' : 'Export CSV' }}
                     </button>
                 </div>
             </div>
+            <p v-if="dateRangeError" role="alert" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{{ dateRangeError }}</p>
+            <p v-if="reportActionError" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ reportActionError }}</p>
 
             <div class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white p-6 sm:p-8 shadow-xs print:border-0 print:shadow-none">
                 <div class="text-center border-b border-stone-200 pb-4 mb-6">
-                    <h1 class="font-serif text-2xl font-bold tracking-tight text-[#1B4332]">Libra Desk</h1>
-                    <p class="text-xs text-gray-500 mt-0.5">Your Gateway to Knowledge.</p>
+                    <img v-if="reportSettings.showLibraryLogo" :src="reportSettings.logoUrl || fallbackLogo" alt="Library logo" class="mx-auto mb-2 h-12 max-w-36 object-contain print:h-10" />
+                    <h1 class="font-serif text-2xl font-bold tracking-tight text-[#1B4332]">{{ reportSettings.header || 'Libra Desk' }}</h1>
+                    <p v-if="libraryInformation.address" class="text-xs text-gray-500 mt-0.5">{{ libraryInformation.address }}</p>
+                    <p v-if="libraryInformation.contactNumber || libraryInformation.email" class="text-xs text-gray-500">{{ [libraryInformation.contactNumber, libraryInformation.email].filter(Boolean).join(' · ') }}</p>
                     <h2 class="mt-3 font-serif text-lg font-semibold text-[#1F2937]">{{ reportType }}</h2>
                     <p class="text-xs text-gray-500 mt-1">Generated: {{ generatedAt }}</p>
                 </div>
@@ -149,10 +191,10 @@ const exportCsv = () => {
                     </tbody>
                 </table>
 
-                <div class="mt-12 pt-6 border-t border-stone-200 flex justify-end">
+                <div v-if="reportSettings.showSignatureSection" class="mt-12 pt-6 border-t border-stone-200 flex justify-end">
                     <div class="w-64 text-center">
                         <div class="border-b border-gray-400 h-10"></div>
-                        <p class="mt-1.5 text-xs font-semibold text-[#1F2937]">Librarian's Signature</p>
+                        <p class="mt-1.5 text-xs font-semibold text-[#1F2937]">{{ reportSettings.librarianName || 'Librarian' }}</p>
                         <p class="text-[11px] text-gray-500">Signature Over Printed Name &amp; Date</p>
                     </div>
                 </div>

@@ -31,7 +31,7 @@ class EnsureUserRole
             $request->session()->regenerateToken();
 
             return redirect()
-                ->route('borrower.login')
+                ->route('login')
                 ->with('status', 'Your borrower account is inactive. Please contact an administrator.');
         }
 

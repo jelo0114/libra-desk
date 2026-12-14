@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
@@ -19,17 +19,21 @@ const statusFilter = ref('All');
 const dateFilter = ref('');
 const detailReturn = ref(null);
 const returnTarget = ref(null);
+const returnConfirmOpen = ref(false);
 const rejectTarget = ref(null);
+const rejectConfirmOpen = ref(false);
 const rejectReason = ref('');
 const actionError = ref('');
 const returnError = ref('');
+const returnErrors = ref({});
 const rejectError = ref('');
 const processing = ref(false);
 const returnForm = reactive({
     book_condition: 'Good Condition',
     condition_notes: '',
-    damage_fee: '',
-    replacement_amount: '',
+    overdue_fine_amount: '0.00',
+    condition_fine_amount: '0.00',
+    fine_override_reason: '',
 });
 
 const filteredReturns = computed(() => {
@@ -49,15 +53,66 @@ const filteredReturns = computed(() => {
 });
 
 const formatPeso = (amount) => `₱${Number(amount || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const roundMoney = (amount) => Math.round((Number(amount || 0) + Number.EPSILON) * 100) / 100;
+const suggestedOverdueFine = (item) =>
+    roundMoney(Number(item?.overdueDays || 0) * Number(props.settings.overdueRate || 0));
+const conditionFine = (condition, item) => {
+    const policy = props.settings.fineSettings;
+    if (condition === 'Damaged') return roundMoney(policy.damaged_book_fine);
+    if (condition === 'Destroyed') {
+        return roundMoney(policy.use_replacement_cost_for_destroyed ? item?.replacementCost : policy.destroyed_book_fine);
+    }
+    if (condition === 'Lost') {
+        return roundMoney(policy.use_replacement_cost_for_lost ? item?.replacementCost : policy.lost_book_fine);
+    }
+    return 0;
+};
+const moneyCents = (amount) => Math.round(roundMoney(amount) * 100);
+const returnFineTotal = computed(() => roundMoney(
+    Number(returnForm.overdue_fine_amount || 0)
+    + (returnForm.book_condition === 'Good Condition' ? 0 : Number(returnForm.condition_fine_amount || 0))
+));
+const hasFineOverride = computed(() =>
+    moneyCents(returnForm.overdue_fine_amount) !== moneyCents(suggestedOverdueFine(returnTarget.value))
+    || (returnForm.book_condition !== 'Good Condition'
+        && moneyCents(returnForm.condition_fine_amount) !== moneyCents(conditionFine(returnForm.book_condition, returnTarget.value)))
+);
+const returnConfirmationDescription = computed(() => {
+    const lines = [
+        `Condition: ${returnForm.book_condition}`,
+        `Overdue fine: ${formatPeso(returnForm.overdue_fine_amount)} (${returnTarget.value?.overdueDays || 0} overdue day(s))`,
+    ];
+
+    if (returnForm.book_condition !== 'Good Condition') {
+        lines.push(`${returnForm.book_condition} book fine: ${formatPeso(returnForm.condition_fine_amount)}`);
+    }
+
+    lines.push(`Total fine: ${formatPeso(returnFineTotal.value)}`);
+    if (returnForm.condition_notes.trim()) lines.push(`Condition notes: ${returnForm.condition_notes.trim()}`);
+    if (hasFineOverride.value) lines.push(`Adjustment reason: ${returnForm.fine_override_reason.trim()}`);
+
+    return lines.join(' · ');
+});
+
+watch(() => returnForm.book_condition, (condition) => {
+    returnForm.condition_fine_amount = conditionFine(condition, returnTarget.value).toFixed(2);
+    delete returnErrors.value.condition_fine_amount;
+});
+
+const clearReturnFieldError = (field) => {
+    delete returnErrors.value[field];
+};
 
 const openReturn = (item) => {
     returnTarget.value = item;
     returnError.value = '';
+    returnErrors.value = {};
     Object.assign(returnForm, {
         book_condition: 'Good Condition',
         condition_notes: '',
-        damage_fee: '',
-        replacement_amount: item.replacementCost > 0 ? item.replacementCost : '',
+        overdue_fine_amount: suggestedOverdueFine(item).toFixed(2),
+        condition_fine_amount: '0.00',
+        fine_override_reason: '',
     });
 };
 
@@ -67,24 +122,65 @@ const closeReturn = () => {
     returnError.value = '';
 };
 
+const prepareConfirmReturn = () => {
+    if (!returnTarget.value || processing.value) return;
+    returnError.value = '';
+    returnErrors.value = {};
+
+    if (returnForm.book_condition !== 'Good Condition' && !returnForm.condition_notes.trim()) {
+        returnErrors.value.condition_notes = 'Enter notes describing the book condition.';
+        return;
+    }
+
+    const isValidMoney = (value) => {
+        const text = String(value ?? '').trim();
+        const amount = Number(text);
+
+        return /^\d+(?:\.\d{1,2})?$/.test(text)
+            && Number.isFinite(amount)
+            && amount >= 0
+            && amount <= 99999999.99;
+    };
+
+    if (!isValidMoney(returnForm.overdue_fine_amount)) {
+        returnErrors.value.overdue_fine_amount = 'Enter a non-negative amount with no more than two decimal places.';
+        return;
+    }
+
+    if (returnForm.book_condition !== 'Good Condition' && !isValidMoney(returnForm.condition_fine_amount)) {
+        returnErrors.value.condition_fine_amount = 'Enter a non-negative amount with no more than two decimal places.';
+        return;
+    }
+
+    if (hasFineOverride.value && !returnForm.fine_override_reason.trim()) {
+        returnErrors.value.fine_override_reason = 'Explain why the calculated policy fine is being adjusted.';
+        return;
+    }
+
+    returnConfirmOpen.value = true;
+};
+
 const confirmReturn = () => {
-    if (!returnTarget.value) return;
+    if (!returnTarget.value || processing.value) return;
 
     returnError.value = '';
+    returnErrors.value = {};
     processing.value = true;
     router.post(`/admin_dashboard/returns/${returnTarget.value.id}/confirm`, {
         ...returnForm,
-        damage_fee: returnForm.book_condition === 'Damaged' ? Number(returnForm.damage_fee) : 0,
-        replacement_amount: returnForm.book_condition === 'Destroyed'
-            ? Number(returnForm.replacement_amount || returnTarget.value.replacementCost)
-            : null,
+        overdue_fine_amount: Number(returnForm.overdue_fine_amount).toFixed(2),
+        condition_fine_amount: Number(returnForm.condition_fine_amount).toFixed(2),
+        fine_override_reason: returnForm.fine_override_reason.trim(),
     }, {
         preserveScroll: true,
         onSuccess: () => {
+            returnConfirmOpen.value = false;
             returnTarget.value = null;
         },
         onError: (errors) => {
+            returnErrors.value = errors;
             returnError.value = Object.values(errors)[0] || 'Unable to confirm this return.';
+            returnConfirmOpen.value = false;
         },
         onFinish: () => {
             processing.value = false;
@@ -92,18 +188,24 @@ const confirmReturn = () => {
     });
 };
 
-const confirmReject = () => {
+const prepareReject = () => {
     if (!rejectTarget.value) return;
     if (!rejectReason.value.trim()) {
         rejectError.value = 'Enter a rejection reason.';
         return;
     }
 
+    rejectConfirmOpen.value = true;
+};
+
+const confirmReject = () => {
+    if (!rejectTarget.value || processing.value) return;
     actionError.value = '';
     processing.value = true;
     router.post(`/admin_dashboard/returns/${rejectTarget.value.id}/reject`, { reason: rejectReason.value.trim() }, {
         preserveScroll: true,
         onSuccess: () => {
+            rejectConfirmOpen.value = false;
             rejectTarget.value = null;
             rejectReason.value = '';
         },
@@ -217,11 +319,12 @@ useInertiaPolling(['returnRequests', 'settings'], {
         />
 
         <div v-if="returnTarget" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[1px]">
-            <form class="my-auto w-full max-w-lg space-y-4 rounded-2xl bg-white p-5 shadow-xl sm:p-6" @submit.prevent="confirmReturn">
+            <form class="my-auto w-full max-w-2xl space-y-4 rounded-2xl bg-white p-5 shadow-xl sm:p-6" novalidate @submit.prevent="prepareConfirmReturn">
                 <div>
                     <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">Inspect Book</p>
                     <h2 class="mt-1 font-serif text-lg font-semibold text-[#1B4332]">Confirm Return · {{ returnTarget.returnId }}</h2>
                     <p class="mt-1 text-sm text-gray-600">{{ returnTarget.borrowerName }} · {{ returnTarget.bookTitle }}</p>
+                    <p class="mt-0.5 text-xs text-gray-500">ISBN: {{ returnTarget.isbn || '—' }} · {{ returnTarget.overdueDays }} overdue day(s)</p>
                 </div>
 
                 <p v-if="returnError" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{{ returnError }}</p>
@@ -232,42 +335,69 @@ useInertiaPolling(['returnRequests', 'settings'], {
                         <option>Good Condition</option>
                         <option>Damaged</option>
                         <option>Destroyed</option>
+                        <option>Lost</option>
                     </select>
                 </div>
 
                 <div v-if="returnForm.book_condition !== 'Good Condition'">
                     <label for="condition-notes" class="mb-1 block text-xs font-medium text-gray-700">Condition Notes / Reason *</label>
-                    <textarea id="condition-notes" v-model="returnForm.condition_notes" required maxlength="255" rows="3" placeholder="Describe the damage or destruction..." class="w-full rounded-xl border border-stone-200 p-3 text-sm focus:border-[#40916C] focus:outline-none" />
-                </div>
-
-                <div v-if="returnForm.book_condition === 'Damaged'">
-                    <label for="damage-fee" class="mb-1 block text-xs font-medium text-gray-700">Repair / Damage Fee (PHP) *</label>
-                    <input id="damage-fee" v-model.number="returnForm.damage_fee" type="number" min="0.01" max="99999999.99" step="0.01" required class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" />
-                    <p class="mt-1 text-[11px] text-gray-500">The damaged copy will not be returned to available inventory.</p>
-                </div>
-
-                <div v-if="returnForm.book_condition === 'Destroyed'">
-                    <label for="replacement-amount" class="mb-1 block text-xs font-medium text-gray-700">Replacement Fine (PHP) *</label>
-                    <input
-                        id="replacement-amount"
-                        v-model.number="returnForm.replacement_amount"
-                        type="number"
-                        min="0.01"
-                        max="99999999.99"
-                        step="0.01"
-                        required
-                        class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm"
-                    />
+                    <textarea id="condition-notes" v-model="returnForm.condition_notes" required maxlength="255" rows="3" placeholder="Describe the damage, destruction, or loss..." :class="['w-full rounded-xl border p-3 text-sm focus:border-[#40916C] focus:outline-none', returnErrors.condition_notes ? 'border-red-400' : 'border-stone-200']" @input="clearReturnFieldError('condition_notes')" />
+                    <p v-if="returnErrors.condition_notes" role="alert" class="mt-1 text-xs text-red-600">{{ returnErrors.condition_notes }}</p>
                     <p class="mt-1 text-[11px] text-gray-500">
-                        {{ returnTarget.replacementCost > 0 ? `Suggested replacement cost: ${formatPeso(returnTarget.replacementCost)}.` : 'No replacement cost is configured; enter and confirm a valid amount.' }}
-                        The destroyed copy will be removed from current inventory.
+                        Policy fine: {{ formatPeso(conditionFine(returnForm.book_condition, returnTarget)) }}.
+                        <span v-if="returnForm.book_condition === 'Destroyed' || returnForm.book_condition === 'Lost'">The copy will be removed from inventory.</span>
+                        <span v-else>The damaged copy will not be returned to available inventory.</span>
                     </p>
                 </div>
 
-                <div class="rounded-xl bg-[#F8F5EE] px-3 py-2 text-xs text-gray-600">
-                    Overdue fine is assessed separately at {{ formatPeso(props.settings.overdueRate) }} per overdue day:
-                    {{ returnTarget.overdueDays }} day(s), estimated {{ formatPeso(returnTarget.estimatedFine) }}.
-                </div>
+                <section class="space-y-3 rounded-xl border border-stone-200 bg-[#F8F5EE]/70 p-3 sm:p-4">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-semibold text-[#1B4332]">Fine Assessment</h3>
+                            <p class="mt-0.5 text-[11px] text-gray-500">Policy suggestions are calculated from the current borrowing and fine policies.</p>
+                        </div>
+                        <span class="rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-gray-600">
+                            {{ returnTarget.overdueDays }} overdue day(s)
+                        </span>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <div>
+                            <label for="overdue-fine-amount" class="mb-1 block text-xs font-medium text-gray-700">Overdue Fine Amount (₱)</label>
+                            <div :class="['flex overflow-hidden rounded-lg border bg-white focus-within:ring-2', returnErrors.overdue_fine_amount ? 'border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-[#40916C] focus-within:ring-[#D8F3DC]']">
+                                <span class="flex items-center border-r border-stone-100 px-3 text-sm text-gray-500">₱</span>
+                                <input id="overdue-fine-amount" v-model="returnForm.overdue_fine_amount" type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" class="w-full min-w-0 px-3 py-2 text-sm outline-none" @input="clearReturnFieldError('overdue_fine_amount')" />
+                            </div>
+                            <p class="mt-1 text-[11px] text-gray-500">Suggested: {{ formatPeso(suggestedOverdueFine(returnTarget)) }} at {{ formatPeso(props.settings.overdueRate) }} per day.</p>
+                            <p v-if="returnErrors.overdue_fine_amount" role="alert" class="mt-1 text-xs text-red-600">{{ returnErrors.overdue_fine_amount }}</p>
+                        </div>
+
+                        <div v-if="returnForm.book_condition !== 'Good Condition'">
+                            <label for="condition-fine-amount" class="mb-1 block text-xs font-medium text-gray-700">{{ returnForm.book_condition }} Book Fine Amount (₱)</label>
+                            <div :class="['flex overflow-hidden rounded-lg border bg-white focus-within:ring-2', returnErrors.condition_fine_amount ? 'border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-[#40916C] focus-within:ring-[#D8F3DC]']">
+                                <span class="flex items-center border-r border-stone-100 px-3 text-sm text-gray-500">₱</span>
+                                <input id="condition-fine-amount" v-model="returnForm.condition_fine_amount" type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" class="w-full min-w-0 px-3 py-2 text-sm outline-none" @input="clearReturnFieldError('condition_fine_amount')" />
+                            </div>
+                            <p class="mt-1 text-[11px] text-gray-500">
+                                Suggested: {{ formatPeso(conditionFine(returnForm.book_condition, returnTarget)) }}
+                                <span v-if="(returnForm.book_condition === 'Destroyed' && props.settings.fineSettings.use_replacement_cost_for_destroyed) || (returnForm.book_condition === 'Lost' && props.settings.fineSettings.use_replacement_cost_for_lost)">based on book replacement cost.</span>
+                                <span v-else>from Fine Policy.</span>
+                            </p>
+                            <p v-if="returnErrors.condition_fine_amount" role="alert" class="mt-1 text-xs text-red-600">{{ returnErrors.condition_fine_amount }}</p>
+                        </div>
+                    </div>
+
+                    <div v-if="hasFineOverride">
+                        <label for="fine-override-reason" class="mb-1 block text-xs font-medium text-gray-700">Fine Adjustment Reason *</label>
+                        <textarea id="fine-override-reason" v-model="returnForm.fine_override_reason" required maxlength="1000" rows="2" placeholder="Explain why the policy-calculated fine is being adjusted..." :class="['w-full rounded-lg border bg-white p-3 text-sm focus:outline-none', returnErrors.fine_override_reason ? 'border-red-400 focus:border-red-500' : 'border-stone-200 focus:border-[#40916C]']" @input="clearReturnFieldError('fine_override_reason')" />
+                        <p v-if="returnErrors.fine_override_reason" role="alert" class="mt-1 text-xs text-red-600">{{ returnErrors.fine_override_reason }}</p>
+                    </div>
+
+                    <div class="flex items-center justify-between border-t border-stone-200 pt-3">
+                        <span class="text-sm font-semibold text-gray-700">Total Fine Amount</span>
+                        <span class="text-lg font-bold tabular-nums text-[#1B4332]">{{ formatPeso(returnFineTotal) }}</span>
+                    </div>
+                </section>
 
                 <div class="flex justify-end gap-2 pt-1">
                     <button type="button" :disabled="processing" @click="closeReturn" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold disabled:opacity-50">Cancel</button>
@@ -279,7 +409,7 @@ useInertiaPolling(['returnRequests', 'settings'], {
         </div>
 
         <div v-if="rejectTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @submit.prevent="confirmReject">
+            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" novalidate @submit.prevent="prepareReject">
                 <h3 class="font-serif text-lg font-semibold text-[#1B4332]">Reject Return Request</h3>
                 <p class="mt-1 text-xs text-gray-600">{{ rejectTarget.returnId }} · {{ rejectTarget.bookTitle }}</p>
                 <label for="return-rejection-reason" class="mt-4 block text-xs font-medium text-gray-700">Reason *</label>
@@ -291,5 +421,29 @@ useInertiaPolling(['returnRequests', 'settings'], {
                 </div>
             </form>
         </div>
+        <ConfirmModal
+            :open="returnConfirmOpen"
+            :title="`Confirm return for ${returnTarget?.bookTitle}?`"
+            :record-name="returnTarget?.returnId"
+            :description="returnConfirmationDescription"
+            confirm-label="Confirm Return"
+            variant="warning"
+            :loading="processing"
+            :error="returnError"
+            @close="returnConfirmOpen = false"
+            @confirm="confirmReturn"
+        />
+        <ConfirmModal
+            :open="rejectConfirmOpen"
+            title="Reject return request?"
+            :record-name="rejectTarget?.returnId"
+            :description="`Reject the return request for ${rejectTarget?.bookTitle}? Reason: ${rejectReason}`"
+            confirm-label="Reject Request"
+            variant="destructive"
+            :loading="processing"
+            :error="rejectError"
+            @close="rejectConfirmOpen = false"
+            @confirm="confirmReject"
+        />
     </AdminLayout>
 </template>

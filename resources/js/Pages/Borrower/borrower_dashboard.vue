@@ -216,9 +216,13 @@ useInertiaPolling([
         />
         <ConfirmModal
             :open="!!confirmBorrowBook"
-            title="Confirm Borrowing Request"
-            :message="`Submit a borrowing request for '${confirmBorrowBook?.title}'? It will need librarian approval before release.`"
+            title="Submit borrowing request?"
+            :record-name="confirmBorrowBook?.title"
+            description="Send this request to the library. It will require approval before the book is released."
             confirm-label="Submit Request"
+            variant="success"
+            :loading="isRequesting"
+            :error="requestError"
             @close="confirmBorrowBook = null"
             @confirm="submitRequest"
         />

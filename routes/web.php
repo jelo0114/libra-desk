@@ -2,11 +2,12 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AdminActivityLogController;
+use App\Http\Controllers\AdminBackupController;
 use App\Http\Controllers\AdminBookController;
 use App\Http\Controllers\AdminBorrowerController;
 use App\Http\Controllers\AdminDashboardController;
 use App\Http\Controllers\AdminReportController;
-use App\Http\Controllers\Auth\AdminAuthController;
+use App\Http\Controllers\AdminSettingsController;
 use App\Http\Controllers\Auth\BorrowerAuthController;
 use App\Http\Controllers\Auth\BorrowerRegistrationController;
 use App\Http\Controllers\Auth\LogoutController;
@@ -26,17 +27,12 @@ Route::get('/', function (Request $request, BorrowerAuthController $borrowerAuth
         return redirect()->route($user->isAdmin() ? 'admin.dashboard' : 'borrower.dashboard');
     }
 
-    return $borrowerAuth->create();
+    return $borrowerAuth->create($request);
 })->name('home');
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [BorrowerAuthController::class, 'create'])->name('login');
     Route::post('/login', [BorrowerAuthController::class, 'store'])->name('login.store');
-    Route::get('/admin/login', [AdminAuthController::class, 'create'])->name('admin.login');
-    Route::post('/admin/login', [AdminAuthController::class, 'store'])->name('admin.login.store');
-
-    Route::get('/borrower/login', [BorrowerAuthController::class, 'create'])->name('borrower.login');
-    Route::post('/borrower/login', [BorrowerAuthController::class, 'store'])->name('borrower.login.store');
 
     Route::get('/register', [BorrowerRegistrationController::class, 'create'])->name('register');
     Route::post('/register', [BorrowerRegistrationController::class, 'store'])->name('register.store');
@@ -46,11 +42,15 @@ Route::post('/logout', LogoutController::class)
     ->middleware('auth')
     ->name('logout');
 
-Route::redirect('/borrower/dashboard', '/borrower_dashboard');
-Route::redirect('/admin/dashboard', '/admin_dashboard');
+Route::get('/borrower/dashboard', BorrowerDashboardController::class)
+    ->middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])
+    ->name('borrower.dashboard');
+Route::get('/admin/dashboard', AdminDashboardController::class)
+    ->middleware(['auth', 'role:'.User::ROLE_ADMIN])
+    ->name('admin.dashboard');
 
-Route::middleware(['auth', 'role:'.User::ROLE_BORROWER])->prefix('borrower_dashboard')->group(function (): void {
-    Route::get('/', BorrowerDashboardController::class)->name('borrower.dashboard');
+Route::middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])->prefix('borrower_dashboard')->group(function (): void {
+    Route::get('/', BorrowerDashboardController::class)->name('borrower.dashboard.legacy');
     Route::get('/catalog', [BorrowerCirculationController::class, 'catalog'])->name('borrower.catalog');
     Route::get('/requests', [BorrowerCirculationController::class, 'requests'])->name('borrower.requests');
     Route::post('/requests', [BorrowerCirculationController::class, 'storeRequest'])->name('borrower.requests.store');
@@ -65,13 +65,17 @@ Route::middleware(['auth', 'role:'.User::ROLE_BORROWER])->prefix('borrower_dashb
     Route::patch('/notifications/read-all', [UserNotificationController::class, 'markAllRead'])->name('borrower.notifications.read-all');
     Route::get('/settings', [CirculationController::class, 'borrowerSettings'])->name('borrower.settings');
     Route::put('/settings', [AccountController::class, 'updateSettings'])->name('borrower.settings.update');
+    Route::put('/settings/notifications', [AccountController::class, 'updateNotifications'])->name('borrower.settings.notifications.update');
+    Route::post('/settings/notifications/reset', [AccountController::class, 'resetNotifications'])->name('borrower.settings.notifications.reset');
     Route::get('/profile', [AccountController::class, 'profile'])->name('borrower.profile');
     Route::put('/profile', [AccountController::class, 'updateProfile'])->name('borrower.profile.update');
     Route::put('/password', [AccountController::class, 'updatePassword'])->name('borrower.password.update');
+    Route::post('/settings/reset', [AccountController::class, 'resetSettings'])->name('borrower.settings.reset');
+    Route::post('/settings/sessions/logout-all', [AccountController::class, 'logoutAllSessions'])->name('borrower.settings.sessions.logout-all');
 });
 
 Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')->group(function (): void {
-    Route::get('/', AdminDashboardController::class)->name('admin.dashboard');
+    Route::get('/', AdminDashboardController::class)->name('admin.dashboard.legacy');
     Route::post('/requests/{borrowingRequest}/approve', [CirculationController::class, 'approveRequest'])
         ->name('admin.requests.approve');
     Route::post('/requests/{borrowingRequest}/reject', [CirculationController::class, 'rejectRequest'])
@@ -85,6 +89,7 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::post('/fines/{fine}/payment', [CirculationController::class, 'recordPayment'])
         ->name('admin.fines.payment');
     Route::get('/books', [AdminBookController::class, 'index'])->name('admin.books');
+    Route::get('/books/isbn/generate', [AdminBookController::class, 'generateIsbn'])->name('admin.books.isbn.generate');
     Route::get('/books/isbn', [AdminBookController::class, 'lookupIsbn'])->name('admin.books.isbn');
     Route::post('/books', [AdminBookController::class, 'store'])->name('admin.books.store');
     Route::put('/books/{book}', [AdminBookController::class, 'update'])->name('admin.books.update');
@@ -104,12 +109,21 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::get('/notifications', [UserNotificationController::class, 'index'])->name('admin.notifications');
     Route::patch('/notifications/{notification}/read', [UserNotificationController::class, 'markRead'])->name('admin.notifications.read');
     Route::patch('/notifications/read-all', [UserNotificationController::class, 'markAllRead'])->name('admin.notifications.read-all');
-    Route::get('/settings', [CirculationController::class, 'settings'])->name('admin.settings');
-    Route::put('/settings', [CirculationController::class, 'updateSettings'])->name('admin.settings.update');
+    Route::get('/settings', [AdminSettingsController::class, 'show'])->name('admin.settings');
+    Route::put('/settings', [AdminSettingsController::class, 'update'])->name('admin.settings.update');
+    Route::put('/settings/policies', [AdminSettingsController::class, 'updatePolicies'])->name('admin.settings.policies.update');
+    Route::post('/settings/policies/reset', [AdminSettingsController::class, 'resetPolicies'])->name('admin.settings.policies.reset');
+    Route::put('/settings/notifications', [AdminSettingsController::class, 'updateNotifications'])->name('admin.settings.notifications.update');
+    Route::post('/settings/notifications/reset', [AdminSettingsController::class, 'resetNotifications'])->name('admin.settings.notifications.reset');
+    Route::post('/backups', [AdminBackupController::class, 'create'])->name('admin.backups.create');
+    Route::get('/backups/{backup}/download', [AdminBackupController::class, 'download'])->name('admin.backups.download');
+    Route::post('/backups/restore', [AdminBackupController::class, 'restore'])->name('admin.backups.restore');
     Route::put('/account-settings', [AccountController::class, 'updateSettings'])->name('admin.account-settings.update');
     Route::get('/profile', [AccountController::class, 'profile'])->name('admin.profile');
     Route::put('/profile', [AccountController::class, 'updateProfile'])->name('admin.profile.update');
     Route::put('/password', [AccountController::class, 'updatePassword'])->name('admin.password.update');
+    Route::post('/settings/reset', [AccountController::class, 'resetSettings'])->name('admin.settings.reset');
+    Route::post('/settings/sessions/logout-all', [AccountController::class, 'logoutAllSessions'])->name('admin.settings.sessions.logout-all');
 });
 
 // Development-only prototype preview routes (no DB or authentication required)

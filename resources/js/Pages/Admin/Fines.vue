@@ -94,6 +94,7 @@ useInertiaPolling(['summary', 'fines'], {
                     <option value="Overdue">Overdue</option>
                     <option value="Damaged">Damaged</option>
                     <option value="Destroyed">Destroyed</option>
+                    <option value="Lost">Lost</option>
                     <option value="Other">Other</option>
                     <option value="Unspecified">Unspecified legacy</option>
                 </select>
@@ -108,18 +109,22 @@ useInertiaPolling(['summary', 'fines'], {
             <EmptyState v-if="filteredFines.length === 0" title="No fines found" />
 
             <div v-else class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white shadow-xs">
-                <table class="w-full min-w-[1100px] text-left text-sm">
+                <table class="w-full min-w-[1350px] text-left text-sm">
                     <thead class="border-b border-stone-100 bg-[#F8F5EE]/70 text-xs font-semibold uppercase text-gray-500">
                         <tr>
                             <th class="px-4 py-3">Fine ID</th>
                             <th class="px-4 py-3">Borrower</th>
                             <th class="px-4 py-3">Book Title</th>
+                            <th class="px-4 py-3">ISBN</th>
                             <th class="px-4 py-3">Fine Type</th>
                             <th class="px-4 py-3">Overdue Days</th>
                             <th class="px-4 py-3">Reason</th>
                             <th class="px-4 py-3">Amount</th>
                             <th class="px-4 py-3">Status</th>
+                            <th class="px-4 py-3">Assessed Date</th>
+                            <th class="px-4 py-3">Assessed Time</th>
                             <th class="px-4 py-3">Paid Date</th>
+                            <th class="px-4 py-3">Paid Time</th>
                             <th class="px-4 py-3 text-right">Action</th>
                         </tr>
                     </thead>
@@ -131,12 +136,16 @@ useInertiaPolling(['summary', 'fines'], {
                                 <p class="text-[11px] text-gray-500">@{{ fine.username }} · {{ fine.borrowerId || 'No ID' }}</p>
                             </td>
                             <td class="px-4 py-3 text-xs font-medium">{{ fine.bookTitle }}</td>
+                            <td class="px-4 py-3 font-mono text-xs">{{ fine.isbn || '—' }}</td>
                             <td class="px-4 py-3 text-xs">{{ fine.fineType }}</td>
                             <td class="px-4 py-3 text-xs">{{ fine.overdueDays ?? '—' }}</td>
                             <td class="max-w-64 px-4 py-3 text-xs text-gray-600">{{ fine.reason }}</td>
                             <td class="px-4 py-3 text-xs font-semibold">{{ formatPeso(fine.amount) }}</td>
                             <td class="px-4 py-3"><StatusBadge :status="fine.status" /></td>
+                            <td class="px-4 py-3 text-xs text-gray-500">{{ fine.assessedDate || '—' }}</td>
+                            <td class="px-4 py-3 text-xs text-gray-500">{{ fine.assessedTime || '—' }}</td>
                             <td class="px-4 py-3 text-xs text-gray-500">{{ fine.paidDate || '—' }}</td>
+                            <td class="px-4 py-3 text-xs text-gray-500">{{ fine.paidTime || '—' }}</td>
                             <td class="px-4 py-3 text-right">
                                 <button
                                     v-if="fine.status === 'Unpaid'"
@@ -155,10 +164,13 @@ useInertiaPolling(['summary', 'fines'], {
 
         <ConfirmModal
             :open="!!payTarget"
-            title="Record Full Fine Payment"
-            :message="`Record full payment of ${formatPeso(payTarget?.amount)} for ${payTarget?.fineId} (${payTarget?.borrowerName})? This will mark the fine as Paid.`"
+            title="Record fine payment?"
+            :record-name="payTarget?.fineId"
+            :description="`Record full payment of ${formatPeso(payTarget?.amount)} from ${payTarget?.borrowerName}. This marks the fine as Paid.`"
             confirm-label="Record Payment"
+            variant="success"
             :loading="processing"
+            :error="paymentError"
             @close="payTarget = null"
             @confirm="recordPayment"
         />

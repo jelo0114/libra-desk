@@ -58,6 +58,8 @@ const filtered = computed(() => {
                             <th class="px-4 py-3">User</th>
                             <th class="px-4 py-3">Action</th>
                             <th class="px-4 py-3">Description</th>
+                            <th class="px-4 py-3">Setting Category</th>
+                            <th class="px-4 py-3">Previous / New Value</th>
                             <th class="px-4 py-3">Date (PHT)</th>
                             <th class="px-4 py-3">Time (PHT)</th>
                         </tr>
@@ -68,6 +70,8 @@ const filtered = computed(() => {
                             <td class="px-4 py-3 text-xs">{{ log.user }} ({{ log.role }})</td>
                             <td class="px-4 py-3 text-xs font-semibold">{{ log.action }}</td>
                             <td class="px-4 py-3 text-xs text-gray-600">{{ log.description }}</td>
+                            <td class="px-4 py-3 text-xs text-gray-600">{{ log.category }}</td>
+                            <td class="max-w-80 px-4 py-3 text-xs text-gray-600 break-all">{{ log.changes }}</td>
                             <td class="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{{ log.formattedDate }}</td>
                             <td class="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">{{ log.time }}</td>
                         </tr>

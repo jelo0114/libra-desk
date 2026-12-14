@@ -7,6 +7,7 @@ use App\Http\Requests\Auth\LoginRequest;
 use App\Models\User;
 use App\Services\Auth\RoleAuthenticationService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,10 +20,23 @@ class BorrowerAuthController extends Controller
     /**
      * Display the shared login page.
      */
-    public function create(): Response
+    public function create(Request $request): Response
     {
+        $lastUsername = $request->session()->get('auth.login.last_username');
+        $lockout = $this->authService->lockoutState(
+            $request,
+            is_string($lastUsername) ? $lastUsername : null,
+        );
+
+        if ($lockout === null) {
+            $request->session()->forget('auth.login.last_username');
+        }
+
         return Inertia::render('Auth/BorrowerLogin', [
             'status' => session('status'),
+            'lockout' => $lockout,
+            'csrfToken' => csrf_token(),
+            'oldUsername' => old('username', ''),
         ]);
     }
 
@@ -37,11 +51,13 @@ class BorrowerAuthController extends Controller
             request: $request,
             username: $validated['username'],
             accessCode: $validated['access_code'],
-            remember: (bool) ($validated['remember'] ?? false),
-            requiredRole: null,
-            throttlePrefix: 'login',
-            failureMessage: 'Invalid username or access code.',
+            remember: $request->shouldRemember(),
         );
+
+        $request->session()->flash('auth.remembered_login', [
+            'username' => $user->username,
+            'remember' => $request->shouldRemember(),
+        ]);
 
         return redirect()->route($user->isAdmin() ? 'admin.dashboard' : 'borrower.dashboard');
     }

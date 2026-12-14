@@ -7,6 +7,7 @@ use App\Models\Book;
 use App\Models\Borrowing;
 use App\Models\BorrowingRequest;
 use App\Models\Fine;
+use App\Models\FineSetting;
 use App\Models\ReturnRequest;
 use App\Models\User;
 use App\Models\UserSetting;
@@ -15,6 +16,7 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -94,35 +96,41 @@ class CirculationController extends Controller
 
     public function returnRequests(): Response
     {
+        $settings = $this->settingsProps();
         $returns = DB::table('return_requests_list as return_list')
             ->join('borrowings', 'borrowings.id', '=', 'return_list.borrowingId')
             ->join('books', 'books.id', '=', 'borrowings.book_id')
-            ->select('return_list.*', 'books.replacement_cost as replacementCost')
+            ->select('return_list.*', 'books.isbn as isbn', 'books.replacement_cost as replacementCost')
             ->orderByDesc('return_list.id')
             ->get()
-            ->map(fn (object $returnRequest): array => [
-                'id' => (int) $returnRequest->id,
-                'returnId' => $returnRequest->returnId,
-                'borrowingId' => (int) $returnRequest->borrowingId,
-                'borrowerName' => $returnRequest->borrowerName,
-                'username' => $returnRequest->username,
-                'bookTitle' => $returnRequest->bookTitle,
-                'requestDate' => $returnRequest->requestDate,
-                'dueDate' => $returnRequest->dueDate,
-                'overdueDays' => (int) ($returnRequest->overdueDays ?? 0),
-                'estimatedFine' => (float) ($returnRequest->estimatedFine ?? 0),
-                'bookCondition' => $returnRequest->bookCondition,
-                'conditionNotes' => $returnRequest->conditionNotes,
-                'damageFee' => (float) $returnRequest->damageFee,
-                'overdueFee' => (float) $returnRequest->overdueFee,
-                'replacementCost' => (float) $returnRequest->replacementCost,
-                'status' => $returnRequest->status,
-            ])
+            ->map(function (object $returnRequest) use ($settings): array {
+                $overdueDays = (int) ($returnRequest->overdueDays ?? 0);
+
+                return [
+                    'id' => (int) $returnRequest->id,
+                    'returnId' => $returnRequest->returnId,
+                    'borrowingId' => (int) $returnRequest->borrowingId,
+                    'borrowerName' => $returnRequest->borrowerName,
+                    'username' => $returnRequest->username,
+                    'bookTitle' => $returnRequest->bookTitle,
+                    'isbn' => $returnRequest->isbn,
+                    'requestDate' => $returnRequest->requestDate,
+                    'dueDate' => $returnRequest->dueDate,
+                    'overdueDays' => $overdueDays,
+                    'estimatedFine' => round($overdueDays * $settings['overdueRate'], 2),
+                    'bookCondition' => $returnRequest->bookCondition,
+                    'conditionNotes' => $returnRequest->conditionNotes,
+                    'damageFee' => (float) $returnRequest->damageFee,
+                    'overdueFee' => (float) $returnRequest->overdueFee,
+                    'replacementCost' => (float) $returnRequest->replacementCost,
+                    'status' => $returnRequest->status,
+                ];
+            })
             ->all();
 
         return Inertia::render('Admin/ReturnRequests', [
             'returnRequests' => $returns,
-            'settings' => $this->settingsProps(),
+            'settings' => $settings,
         ]);
     }
 
@@ -163,26 +171,35 @@ class CirculationController extends Controller
     public function fines(): Response
     {
         $summary = $this->viewSummary('fines_management_summary');
-        $fines = DB::table('fines_management_list')
-            ->orderByDesc('id')
+        $fines = Fine::query()
+            ->with(['borrower:id,name,username,borrower_id', 'borrowing.book:id,title,isbn'])
+            ->latest('created_at')
             ->get()
-            ->map(fn (object $fine): array => [
-                'id' => (int) $fine->id,
-                'fineId' => $fine->fineId,
-                'borrowerId' => $fine->borrowerId,
-                'borrowerName' => $fine->borrowerName,
-                'username' => $fine->username,
-                'borrowingId' => (int) $fine->borrowingId,
-                'bookTitle' => $fine->bookTitle,
-                'fineType' => $fine->fineType ?? 'Unspecified',
-                'reason' => $fine->reason,
-                'overdueDays' => $fine->overdueDays === null ? null : (int) $fine->overdueDays,
-                'amount' => (float) $fine->amount,
-                'status' => $fine->status,
-                'assessedDate' => $fine->assessedDate,
-                'paidDate' => $fine->paidDate,
-                'paidTo' => $fine->paidTo,
-            ])
+            ->map(function (Fine $fine): array {
+                $assessedAt = $fine->created_at?->timezone('Asia/Manila');
+                $paidAt = $fine->paid_at?->timezone('Asia/Manila');
+
+                return [
+                    'id' => (int) $fine->getKey(),
+                    'fineId' => 'FINE-'.$fine->getKey(),
+                    'borrowerId' => $fine->borrower?->borrower_id,
+                    'borrowerName' => $fine->borrower?->name ?? 'Unknown',
+                    'username' => $fine->borrower?->username ?? 'Unknown',
+                    'borrowingId' => (int) $fine->borrowing_id,
+                    'bookTitle' => $fine->borrowing?->book?->title ?? 'Unknown',
+                    'isbn' => $fine->borrowing?->book?->isbn,
+                    'fineType' => $fine->fine_type ?? 'Unspecified',
+                    'reason' => $fine->reason ?? ucfirst($fine->fine_type ?? 'Fine'),
+                    'overdueDays' => $fine->overdue_days,
+                    'amount' => (float) $fine->amount,
+                    'status' => $fine->status,
+                    'assessedDate' => $assessedAt?->format('Y-m-d'),
+                    'assessedTime' => $assessedAt?->format('H:i:s'),
+                    'paidDate' => $paidAt?->format('Y-m-d'),
+                    'paidTime' => $paidAt?->format('H:i:s'),
+                    'paidTo' => $fine->paid_to,
+                ];
+            })
             ->all();
 
         return Inertia::render('Admin/Fines', [
@@ -225,6 +242,15 @@ class CirculationController extends Controller
             }
 
             $book = Book::query()->lockForUpdate()->findOrFail($lockedRequest->book_id);
+            $settings = $this->lockedSettings();
+            if ($settings->block_unpaid_fines && Fine::query()
+                ->where('borrower_id', $borrower->getKey())
+                ->where('status', 'Unpaid')
+                ->exists()) {
+                throw ValidationException::withMessages([
+                    'request' => 'The borrower has unpaid fines and cannot borrow under the current policy.',
+                ]);
+            }
             $hasDuplicate = BorrowingRequest::query()
                 ->where('borrower_id', $borrower->getKey())
                 ->where('book_id', $book->getKey())
@@ -238,7 +264,6 @@ class CirculationController extends Controller
                 ]);
             }
 
-            $settings = $this->lockedSettings();
             $activeCount = $borrower->borrowings()->whereNull('returned_date')->count();
             $reservedCount = BorrowingRequest::query()
                 ->where('borrower_id', $borrower->getKey())
@@ -258,6 +283,7 @@ class CirculationController extends Controller
             }
 
             $book->decrement('available_copies');
+            $notifications->notifyLowInventory($book->refresh(), 'low-inventory-borrowing-'.$book->getKey().'-'.$lockedRequest->getKey());
             $lockedRequest->update([
                 'status' => 'Approved',
                 'reviewed_by' => $request->user()->getAuthIdentifier(),
@@ -383,12 +409,20 @@ class CirculationController extends Controller
 
             $book = Book::query()->lockForUpdate()->findOrFail($lockedRequest->book_id);
             $settings = $this->lockedSettings();
+            if ($settings->block_unpaid_fines && Fine::query()
+                ->where('borrower_id', $borrower->getKey())
+                ->where('status', 'Unpaid')
+                ->exists()) {
+                throw ValidationException::withMessages([
+                    'request' => 'The borrower has unpaid fines and cannot receive a book under the current policy.',
+                ]);
+            }
             $borrowing = Borrowing::query()->create([
                 'request_id' => $lockedRequest->getKey(),
                 'borrower_id' => $borrower->getKey(),
                 'book_id' => $book->getKey(),
                 'borrowed_date' => now(),
-                'due_date' => today()->addDays((int) $settings->borrowing_days),
+                'due_date' => $this->dueDate($settings),
                 'status' => 'Borrowed',
             ]);
 
@@ -416,11 +450,20 @@ class CirculationController extends Controller
 
     public function confirmReturn(Request $request, ReturnRequest $returnRequest, NotificationService $notifications): RedirectResponse
     {
+        $condition = $request->input('book_condition');
         $validated = $request->validate([
-            'book_condition' => ['required', Rule::in(['Good Condition', 'Damaged', 'Destroyed'])],
+            'book_condition' => ['required', Rule::in(['Good Condition', 'Damaged', 'Destroyed', 'Lost'])],
             'condition_notes' => ['nullable', 'string', 'max:255'],
-            'damage_fee' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
-            'replacement_amount' => ['nullable', 'numeric', 'min:0.01', 'max:99999999.99'],
+            'overdue_fine_amount' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:99999999.99'],
+            'condition_fine_amount' => [
+                Rule::requiredIf(fn (): bool => $condition !== 'Good Condition'),
+                'nullable',
+                'numeric',
+                'decimal:0,2',
+                'min:0',
+                'max:99999999.99',
+            ],
+            'fine_override_reason' => ['nullable', 'string', 'max:1000'],
         ]);
         $condition = $validated['book_condition'];
         $conditionNotes = trim((string) ($validated['condition_notes'] ?? ''));
@@ -428,12 +471,6 @@ class CirculationController extends Controller
         if ($condition !== 'Good Condition' && $conditionNotes === '') {
             throw ValidationException::withMessages([
                 'condition_notes' => 'Please explain the damage or destruction.',
-            ]);
-        }
-
-        if ($condition === 'Damaged' && (float) ($validated['damage_fee'] ?? 0) <= 0) {
-            throw ValidationException::withMessages([
-                'damage_fee' => 'Enter a damage or repair fee greater than zero.',
             ]);
         }
 
@@ -460,18 +497,53 @@ class CirculationController extends Controller
 
             $book = Book::query()->lockForUpdate()->findOrFail($borrowing->book_id);
             $settings = $this->lockedSettings();
-            $dueDate = Carbon::parse($borrowing->due_date)->startOfDay();
-            $overdueDays = $dueDate->lt(today()) ? (int) $dueDate->diffInDays(today()) : 0;
-            $overdueFee = round($overdueDays * (float) $settings->overdue_rate, 2);
-            $damageFee = match ($condition) {
-                'Damaged' => (float) ($validated['damage_fee'] ?? 0),
-                'Destroyed' => (float) ($validated['replacement_amount'] ?? $book->replacement_cost),
+            $today = Carbon::today('Asia/Manila');
+            $dueDate = Carbon::parse($borrowing->due_date, 'Asia/Manila')->startOfDay();
+            $overdueDays = $dueDate->lt($today) ? (int) $dueDate->diffInDays($today) : 0;
+            $calculatedOverdueFee = round($overdueDays * (float) $settings->overdue_rate, 2);
+            $finePolicy = FineSetting::query()->findOrFail(1);
+            $calculatedConditionFee = match ($condition) {
+                'Damaged' => (float) $finePolicy->damaged_book_fine,
+                'Destroyed' => $finePolicy->use_replacement_cost_for_destroyed
+                    ? (float) $book->replacement_cost
+                    : (float) $finePolicy->destroyed_book_fine,
+                'Lost' => $finePolicy->use_replacement_cost_for_lost
+                    ? (float) $book->replacement_cost
+                    : (float) $finePolicy->lost_book_fine,
                 default => 0.0,
             };
+            $conditionFineType = match ($condition) {
+                'Damaged' => 'Damaged',
+                'Destroyed' => 'Destroyed',
+                'Lost' => 'Lost',
+                default => null,
+            };
+            $overdueFee = round((float) $validated['overdue_fine_amount'], 2);
+            $damageFee = round((float) ($validated['condition_fine_amount'] ?? 0), 2);
 
-            if ($condition === 'Destroyed' && $damageFee <= 0) {
+            if (in_array($condition, ['Destroyed', 'Lost'], true)
+                && (($condition === 'Destroyed' && $finePolicy->use_replacement_cost_for_destroyed)
+                    || ($condition === 'Lost' && $finePolicy->use_replacement_cost_for_lost))
+                && (float) $book->replacement_cost <= 0) {
                 throw ValidationException::withMessages([
-                    'replacement_amount' => 'Enter a valid replacement amount because no replacement cost is configured for this book.',
+                    'returnRequest' => 'Set a replacement cost for this book or disable replacement-cost fines in Fine Policy.',
+                ]);
+            }
+
+            if ($condition === 'Good Condition' && $damageFee !== 0.0) {
+                throw ValidationException::withMessages([
+                    'condition_fine_amount' => 'A good-condition return cannot include a condition fine.',
+                ]);
+            }
+
+            $overdueFineAdjusted = (int) round($overdueFee * 100) !== (int) round($calculatedOverdueFee * 100);
+            $conditionFineAdjusted = $condition !== 'Good Condition'
+                && (int) round($damageFee * 100) !== (int) round($calculatedConditionFee * 100);
+            $fineOverrideReason = trim((string) ($validated['fine_override_reason'] ?? ''));
+
+            if (($overdueFineAdjusted || $conditionFineAdjusted) && $fineOverrideReason === '') {
+                throw ValidationException::withMessages([
+                    'fine_override_reason' => 'Provide a reason for adjusting a fine from the calculated policy amount.',
                 ]);
             }
 
@@ -489,8 +561,9 @@ class CirculationController extends Controller
                 'Good Condition' => $book->available_copies + 1 + $book->damaged_copies + $activeOthers + $reservations,
                 'Damaged' => $book->available_copies + $book->damaged_copies + 1 + $activeOthers + $reservations,
                 'Destroyed' => $book->available_copies + $book->damaged_copies + $activeOthers + $reservations,
+                'Lost' => $book->available_copies + $book->damaged_copies + $activeOthers + $reservations,
             };
-            $totalAfter = $condition === 'Destroyed' ? $book->total_copies - 1 : $book->total_copies;
+            $totalAfter = in_array($condition, ['Destroyed', 'Lost'], true) ? $book->total_copies - 1 : $book->total_copies;
 
             if ($totalAfter < 0 || $inventoryAfter > $totalAfter) {
                 throw ValidationException::withMessages([
@@ -504,11 +577,11 @@ class CirculationController extends Controller
                 $book->increment('damaged_copies');
             } else {
                 $book->decrement('total_copies');
-                $book->increment('destroyed_copies');
+                $book->increment($condition === 'Lost' ? 'lost_copies' : 'destroyed_copies');
             }
 
             $borrowing->update([
-                'returned_date' => now(),
+                'returned_date' => now('Asia/Manila'),
                 'status' => 'Returned',
             ]);
             $lockedReturn->update([
@@ -518,27 +591,42 @@ class CirculationController extends Controller
                 'damage_fee' => $damageFee,
                 'overdue_fee' => $overdueFee,
                 'processed_by' => $request->user()->getAuthIdentifier(),
-                'processed_at' => now(),
+                'processed_at' => now('Asia/Manila'),
             ]);
 
             if ($overdueFee > 0) {
+                $overdueReason = "Overdue by {$overdueDays} days at PHP ".number_format((float) $settings->overdue_rate, 2).' per day.';
+                if ($overdueFineAdjusted) {
+                    $overdueReason .= ' Adjusted from PHP '.number_format($calculatedOverdueFee, 2)
+                        .' to PHP '.number_format($overdueFee, 2).'. Reason: '.$fineOverrideReason;
+                }
+
                 $this->createFineUnlessAssessed(
                     $borrowing,
                     'Overdue',
                     $overdueFee,
                     $overdueDays,
-                    "Overdue by {$overdueDays} days at PHP ".number_format((float) $settings->overdue_rate, 2).' per day.',
+                    mb_substr($overdueReason, 0, 255),
                     $notifications,
                 );
             }
 
-            if ($damageFee > 0 && $condition !== 'Good Condition') {
-                $fineType = $condition === 'Destroyed' ? 'Destroyed' : 'Damaged';
-                $reason = $condition === 'Destroyed'
-                    ? 'Destroyed book: '.$conditionNotes
-                    : 'Damaged book: '.$conditionNotes;
+            if ($damageFee > 0 && $conditionFineType !== null) {
+                $reason = ucfirst(strtolower($condition)).' book: '.$conditionNotes;
+                if ($conditionFineAdjusted) {
+                    $reason .= ' Fine adjusted from PHP '.number_format($calculatedConditionFee, 2)
+                        .' to PHP '.number_format($damageFee, 2).'. Reason: '.$fineOverrideReason;
+                }
 
-                $this->createFineUnlessAssessed($borrowing, $fineType, $damageFee, null, mb_substr($reason, 0, 255), $notifications);
+                $this->createFineUnlessAssessed($borrowing, $conditionFineType, $damageFee, null, mb_substr($reason, 0, 255), $notifications);
+            }
+            if ($condition !== 'Good Condition') {
+                $notifications->sendToAdmins(
+                    strtolower($condition).'_book_alerts',
+                    ucfirst(strtolower($condition)).' book reported',
+                    "\"{$book->title}\" was recorded as {$condition} for borrower {$borrowing->borrower->name}.",
+                    'book-condition-'.$condition.'-'.$lockedReturn->getKey(),
+                );
             }
 
             $notifications->send(
@@ -549,11 +637,38 @@ class CirculationController extends Controller
                 'return-confirmed-'.$lockedReturn->getKey(),
             );
 
+            $fineAssessments = [
+                'Overdue' => [
+                    'policy_calculated_amount' => $calculatedOverdueFee,
+                    'assessed_amount' => $overdueFee,
+                    'adjusted' => $overdueFineAdjusted,
+                ],
+            ];
+            if ($conditionFineType !== null) {
+                $fineAssessments[$conditionFineType] = [
+                    'policy_calculated_amount' => $calculatedConditionFee,
+                    'assessed_amount' => $damageFee,
+                    'adjusted' => $conditionFineAdjusted,
+                ];
+            }
+
             $this->logActivity(
                 $request,
                 'Return confirmed',
-                "Confirmed return #{$lockedReturn->id} for \"{$book->title}\" as {$condition}; overdue fee PHP "
-                    .number_format($overdueFee, 2).', condition fee PHP '.number_format($damageFee, 2).'.'
+                "Confirmed return #{$lockedReturn->id} for \"{$book->title}\" as {$condition}; overdue fine PHP "
+                    .number_format($calculatedOverdueFee, 2).' calculated / PHP '.number_format($overdueFee, 2)
+                    .' assessed; condition fine PHP '.number_format($calculatedConditionFee, 2).' calculated / PHP '
+                    .number_format($damageFee, 2).' assessed; total PHP '.number_format($overdueFee + $damageFee, 2).'.',
+                [
+                    'return_request_id' => $lockedReturn->getKey(),
+                    'borrowing_id' => $borrowing->getKey(),
+                    'book_id' => $book->getKey(),
+                    'book_title' => $book->title,
+                    'isbn' => $book->isbn,
+                    'assessed_by' => $request->user()->getAuthIdentifier(),
+                    'fine_assessments' => $fineAssessments,
+                    'fine_override_reason' => $fineOverrideReason === '' ? null : $fineOverrideReason,
+                ],
             );
         }, 3);
 
@@ -639,6 +754,12 @@ class CirculationController extends Controller
                 'Your payment of PHP '.number_format((float) $lockedFine->amount, 2).' was recorded.',
                 'fine-paid-'.$lockedFine->getKey(),
             );
+            $notifications->sendToAdmins(
+                'fine_payment_updates',
+                'Fine payment recorded',
+                'Payment recorded for fine #'.$lockedFine->getKey().'.',
+                'admin-fine-paid-'.$lockedFine->getKey(),
+            );
 
             $this->logActivity(
                 $request,
@@ -660,7 +781,7 @@ class CirculationController extends Controller
 
     public function borrowerSettings(Request $request): Response
     {
-        return Inertia::render('Borrower/Settings', $this->accountSettingsProps($request->user()));
+        return Inertia::render('Borrower/Settings', $this->accountSettingsProps($request->user(), $request));
     }
 
     public function updateSettings(Request $request): RedirectResponse
@@ -724,24 +845,59 @@ class CirculationController extends Controller
             'borrowingLimit' => (int) $settings->borrowing_limit,
             'borrowingDays' => (int) $settings->borrowing_days,
             'overdueRate' => (float) $settings->overdue_rate,
+            'fineSettings' => FineSetting::query()->findOrFail(1)->toArray(),
         ];
     }
 
-    private function accountSettingsProps(User $user): array
+    private function dueDate(object $settings): Carbon
+    {
+        $dueDate = today();
+        $workingDays = 0;
+
+        while ($workingDays < (int) $settings->borrowing_days) {
+            $dueDate->addDay();
+            if (! $settings->exclude_weekends || ! $dueDate->isWeekend()) {
+                $workingDays++;
+            }
+        }
+
+        return $dueDate;
+    }
+
+    private function accountSettingsProps(User $user, ?Request $request = null): array
     {
         $settings = UserSetting::query()->find($user->getKey());
+        $accountPreferences = $settings?->effectiveAccountPreferences()
+            ?? UserSetting::DEFAULT_ACCOUNT_PREFERENCES;
+        $activeSessions = [];
+
+        if (config('session.driver') === 'database'
+            && Schema::hasTable(config('session.table', 'sessions'))) {
+            $activeSessions = DB::table(config('session.table', 'sessions'))
+                ->where('user_id', $user->getKey())
+                ->orderByDesc('last_activity')
+                ->limit(20)
+                ->get(['user_agent', 'ip_address', 'last_activity', 'id'])
+                ->map(fn (object $session): array => [
+                    'device' => mb_substr((string) ($session->user_agent ?? 'Unknown device'), 0, 140),
+                    'ipAddress' => $session->ip_address ?: 'Unknown',
+                    'lastActive' => Carbon::createFromTimestamp((int) $session->last_activity, 'Asia/Manila')->format('m/d/Y h:i:s A'),
+                    'current' => $request !== null && hash_equals($request->session()->getId(), (string) $session->id),
+                ])
+                ->all();
+        }
 
         return [
+            'displayName' => $user->name,
             'accountSettings' => [
-                'compactLayout' => (bool) ($settings?->account_preferences['compact_layout'] ?? false),
+                'compactLayout' => (bool) $accountPreferences['compact_layout'],
+                'language' => $accountPreferences['language'],
+                'dateFormat' => $accountPreferences['date_format'],
+                'timeFormat' => $accountPreferences['time_format'],
             ],
-            'notificationPreferences' => array_merge([
-                'borrowing' => true,
-                'returns' => true,
-                'reminders' => true,
-                'fines' => true,
-                'account' => true,
-            ], $settings?->notification_preferences ?? []),
+            'notificationPreferences' => $settings?->effectiveNotificationPreferences()
+                ?? UserSetting::DEFAULT_NOTIFICATION_PREFERENCES,
+            'activeSessions' => $activeSessions,
         ];
     }
 
@@ -794,13 +950,14 @@ class CirculationController extends Controller
         );
     }
 
-    private function logActivity(Request $request, string $action, string $description): void
+    private function logActivity(Request $request, string $action, string $description, array $metadata = []): void
     {
         ActivityLog::query()->create([
             'user_id' => $request->user()->getAuthIdentifier(),
             'action' => $action,
             'description' => $description,
-            'created_at' => now(),
+            'metadata' => $metadata === [] ? null : $metadata,
+            'created_at' => now('Asia/Manila'),
         ]);
     }
 }
