@@ -594,24 +594,22 @@ class CirculationController extends Controller
                 'processed_at' => now('Asia/Manila'),
             ]);
 
-            if ($overdueFee > 0) {
-                $overdueReason = "Overdue by {$overdueDays} days at PHP ".number_format((float) $settings->overdue_rate, 2).' per day.';
-                if ($overdueFineAdjusted) {
-                    $overdueReason .= ' Adjusted from PHP '.number_format($calculatedOverdueFee, 2)
-                        .' to PHP '.number_format($overdueFee, 2).'. Reason: '.$fineOverrideReason;
-                }
-
-                $this->createFineUnlessAssessed(
-                    $borrowing,
-                    'Overdue',
-                    $overdueFee,
-                    $overdueDays,
-                    mb_substr($overdueReason, 0, 255),
-                    $notifications,
-                );
+            $overdueReason = "Overdue by {$overdueDays} days at PHP ".number_format((float) $settings->overdue_rate, 2).' per day.';
+            if ($overdueFineAdjusted) {
+                $overdueReason .= ' Adjusted from PHP '.number_format($calculatedOverdueFee, 2)
+                    .' to PHP '.number_format($overdueFee, 2).'. Reason: '.$fineOverrideReason;
             }
 
-            if ($damageFee > 0 && $conditionFineType !== null) {
+            $this->createFineUnlessAssessed(
+                $borrowing,
+                'Overdue',
+                $overdueFee,
+                $overdueDays,
+                mb_substr($overdueReason, 0, 255),
+                $notifications,
+            );
+
+            if ($conditionFineType !== null) {
                 $reason = ucfirst(strtolower($condition)).' book: '.$conditionNotes;
                 if ($conditionFineAdjusted) {
                     $reason .= ' Fine adjusted from PHP '.number_format($calculatedConditionFee, 2)
@@ -923,12 +921,58 @@ class CirculationController extends Controller
         string $reason,
         NotificationService $notifications,
     ): void {
-        $alreadyAssessed = Fine::query()
+        $existingFine = Fine::query()
             ->where('borrowing_id', $borrowing->getKey())
             ->where('fine_type', $fineType)
-            ->exists();
+            ->lockForUpdate()
+            ->first();
 
-        if ($alreadyAssessed) {
+        if ($existingFine !== null) {
+            $sameAmount = (int) round((float) $existingFine->amount * 100) === (int) round($amount * 100);
+
+            if ($existingFine->status !== 'Unpaid') {
+                if (! $sameAmount) {
+                    throw ValidationException::withMessages([
+                        'fine_override_reason' => "The {$fineType} fine has already been settled and cannot be adjusted.",
+                    ]);
+                }
+
+                return;
+            }
+
+            if ($amount <= 0) {
+                $existingFine->delete();
+                $notifications->send(
+                    User::query()->findOrFail($borrowing->borrower_id),
+                    'fines',
+                    'Fine assessment updated',
+                    "Your {$fineType} fine was removed during return assessment.",
+                    'fine-removed-return-'.$existingFine->getKey(),
+                );
+
+                return;
+            }
+
+            $existingFine->update([
+                'amount' => $amount,
+                'reason' => $reason,
+                'overdue_days' => $overdueDays,
+            ]);
+
+            if (! $sameAmount) {
+                $notifications->send(
+                    User::query()->findOrFail($borrowing->borrower_id),
+                    'fines',
+                    'Fine assessment updated',
+                    "Your {$fineType} fine was adjusted to PHP ".number_format($amount, 2).'. '.$reason,
+                    'fine-adjusted-return-'.$existingFine->getKey(),
+                );
+            }
+
+            return;
+        }
+
+        if ($amount <= 0) {
             return;
         }
 

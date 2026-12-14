@@ -9,8 +9,8 @@ use App\Models\Fine;
 use App\Models\FineSetting;
 use App\Models\ReturnRequest;
 use App\Models\User;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -19,72 +19,84 @@ class AdminReturnAssessmentTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function refreshDatabase(): void
+    {
+        $this->artisan('migrate:fresh', ['--force' => true]);
+
+        Schema::create('books', function (Blueprint $table): void {
+            $table->id();
+            $table->string('title');
+            $table->string('author')->default('Test Author');
+            $table->string('isbn', 20)->nullable();
+            $table->unsignedInteger('total_copies')->default(1);
+            $table->unsignedInteger('available_copies')->default(1);
+            $table->unsignedInteger('damaged_copies')->default(0);
+            $table->unsignedInteger('destroyed_copies')->default(0);
+            $table->unsignedInteger('lost_copies')->default(0);
+            $table->decimal('replacement_cost', 10, 2)->default(0);
+            $table->timestamps();
+        });
+
+        Schema::create('borrowings', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('request_id')->nullable();
+            $table->unsignedBigInteger('borrower_id');
+            $table->unsignedBigInteger('book_id');
+            $table->dateTime('borrowed_date')->nullable();
+            $table->date('due_date');
+            $table->dateTime('returned_date')->nullable();
+            $table->string('status')->default('Borrowed');
+            $table->timestamps();
+        });
+
+        Schema::create('return_requests', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('borrowing_id');
+            $table->dateTime('request_date')->nullable();
+            $table->string('status')->default('Pending');
+            $table->string('book_condition')->nullable();
+            $table->text('notes')->nullable();
+            $table->string('condition_notes', 255)->nullable();
+            $table->decimal('damage_fee', 10, 2)->default(0);
+            $table->decimal('overdue_fee', 10, 2)->default(0);
+            $table->unsignedBigInteger('processed_by')->nullable();
+            $table->dateTime('processed_at')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('borrowing_requests', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('borrower_id');
+            $table->unsignedBigInteger('book_id');
+            $table->dateTime('request_date')->nullable();
+            $table->string('status')->default('Pending');
+            $table->text('notes')->nullable();
+            $table->text('rejection_reason')->nullable();
+            $table->unsignedBigInteger('reviewed_by')->nullable();
+            $table->dateTime('reviewed_at')->nullable();
+            $table->dateTime('released_at')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('fines', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('borrowing_id');
+            $table->unsignedBigInteger('borrower_id');
+            $table->decimal('amount', 10, 2);
+            $table->string('reason', 255);
+            $table->string('status')->default('Unpaid');
+            $table->dateTime('paid_at')->nullable();
+            $table->string('fine_type')->nullable();
+            $table->unsignedInteger('overdue_days')->nullable();
+            $table->string('paid_to')->nullable();
+            $table->timestamps();
+        });
+        $this->beginDatabaseTransaction();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
-
-        if (! Schema::hasTable('books')) {
-            Schema::create('books', function (Blueprint $table): void {
-                $table->id();
-                $table->string('title');
-                $table->string('author')->default('Test Author');
-                $table->string('isbn', 20)->nullable();
-                $table->unsignedInteger('total_copies')->default(1);
-                $table->unsignedInteger('available_copies')->default(1);
-                $table->unsignedInteger('damaged_copies')->default(0);
-                $table->unsignedInteger('destroyed_copies')->default(0);
-                $table->unsignedInteger('lost_copies')->default(0);
-                $table->decimal('replacement_cost', 10, 2)->default(0);
-                $table->timestamps();
-            });
-        }
-
-        if (! Schema::hasTable('borrowings')) {
-            Schema::create('borrowings', function (Blueprint $table): void {
-                $table->id();
-                $table->unsignedBigInteger('request_id')->nullable();
-                $table->unsignedBigInteger('borrower_id');
-                $table->unsignedBigInteger('book_id');
-                $table->dateTime('borrowed_date')->nullable();
-                $table->date('due_date');
-                $table->dateTime('returned_date')->nullable();
-                $table->string('status')->default('Borrowed');
-                $table->timestamps();
-            });
-        }
-
-        if (! Schema::hasTable('return_requests')) {
-            Schema::create('return_requests', function (Blueprint $table): void {
-                $table->id();
-                $table->unsignedBigInteger('borrowing_id');
-                $table->dateTime('request_date')->nullable();
-                $table->string('status')->default('Pending');
-                $table->string('book_condition')->nullable();
-                $table->text('notes')->nullable();
-                $table->string('condition_notes', 255)->nullable();
-                $table->decimal('damage_fee', 10, 2)->default(0);
-                $table->decimal('overdue_fee', 10, 2)->default(0);
-                $table->unsignedBigInteger('processed_by')->nullable();
-                $table->dateTime('processed_at')->nullable();
-                $table->timestamps();
-            });
-        }
-
-        if (! Schema::hasTable('fines')) {
-            Schema::create('fines', function (Blueprint $table): void {
-                $table->id();
-                $table->unsignedBigInteger('borrowing_id');
-                $table->unsignedBigInteger('borrower_id');
-                $table->decimal('amount', 10, 2);
-                $table->string('reason', 255);
-                $table->string('status')->default('Unpaid');
-                $table->dateTime('paid_at')->nullable();
-                $table->string('fine_type')->nullable();
-                $table->unsignedInteger('overdue_days')->nullable();
-                $table->string('paid_to')->nullable();
-                $table->timestamps();
-            });
-        }
 
         DB::table('circulation_settings')->where('id', 1)->update(['overdue_rate' => 5.00]);
         FineSetting::query()->findOrFail(1)->update([
@@ -99,6 +111,15 @@ class AdminReturnAssessmentTest extends TestCase
     public function test_confirm_return_records_each_adjusted_fine_and_audit_details_atomically(): void
     {
         [$admin, $borrower, $book, $borrowing, $returnRequest] = $this->makePendingReturn();
+        $existingOverdueFine = Fine::query()->create([
+            'borrowing_id' => $borrowing->getKey(),
+            'borrower_id' => $borrower->getKey(),
+            'fine_type' => 'Overdue',
+            'amount' => 10.00,
+            'reason' => 'Overdue fine assessed when the borrower requested a return.',
+            'overdue_days' => 2,
+            'status' => 'Unpaid',
+        ]);
 
         $response = $this->actingAs($admin)->post(
             "/admin_dashboard/returns/{$returnRequest->getKey()}/confirm",
@@ -128,6 +149,7 @@ class AdminReturnAssessmentTest extends TestCase
             'amount' => '8.00',
             'status' => 'Unpaid',
         ]);
+        $this->assertSame('8.00', $existingOverdueFine->fresh()->amount);
         $this->assertDatabaseHas('fines', [
             'borrowing_id' => $borrowing->getKey(),
             'borrower_id' => $borrower->getKey(),
@@ -138,10 +160,10 @@ class AdminReturnAssessmentTest extends TestCase
 
         $activity = ActivityLog::query()->where('action', 'Return confirmed')->firstOrFail();
         $this->assertSame($admin->getKey(), $activity->user_id);
-        $this->assertSame(10.0, $activity->metadata['fine_assessments']['Overdue']['policy_calculated_amount']);
-        $this->assertSame(8.0, $activity->metadata['fine_assessments']['Overdue']['assessed_amount']);
-        $this->assertSame(25.0, $activity->metadata['fine_assessments']['Damaged']['policy_calculated_amount']);
-        $this->assertSame(30.0, $activity->metadata['fine_assessments']['Damaged']['assessed_amount']);
+        $this->assertEquals(10.0, $activity->metadata['fine_assessments']['Overdue']['policy_calculated_amount']);
+        $this->assertEquals(8.0, $activity->metadata['fine_assessments']['Overdue']['assessed_amount']);
+        $this->assertEquals(25.0, $activity->metadata['fine_assessments']['Damaged']['policy_calculated_amount']);
+        $this->assertEquals(30.0, $activity->metadata['fine_assessments']['Damaged']['assessed_amount']);
         $this->assertSame(
             'The damage was more extensive than the standard assessment.',
             $activity->metadata['fine_override_reason'],
@@ -199,7 +221,16 @@ class AdminReturnAssessmentTest extends TestCase
 
     public function test_confirm_return_does_not_create_zero_fines_or_process_the_same_return_twice(): void
     {
-        [$admin, , $book, $borrowing, $returnRequest] = $this->makePendingReturn(overdueDays: 0);
+        [$admin, $borrower, $book, $borrowing, $returnRequest] = $this->makePendingReturn(overdueDays: 0);
+        Fine::query()->create([
+            'borrowing_id' => $borrowing->getKey(),
+            'borrower_id' => $borrower->getKey(),
+            'fine_type' => 'Overdue',
+            'amount' => 10.00,
+            'reason' => 'Pre-return overdue assessment.',
+            'overdue_days' => 2,
+            'status' => 'Unpaid',
+        ]);
         $this->actingAs($admin);
         $payload = [
             'book_condition' => 'Good Condition',
