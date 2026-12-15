@@ -1,6 +1,6 @@
 <script setup>
-import { computed, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
+import { Head, router } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import { Download, Printer } from 'lucide-vue-next';
 import fallbackLogo from '../../../../image/Magellan Logo.png';
@@ -8,17 +8,20 @@ import fallbackLogo from '../../../../image/Magellan Logo.png';
 const props = defineProps({
     prototypeMode: { type: Boolean, default: false },
     categories: { type: Array, default: () => [] },
+    reportType: { type: String, default: 'Book Inventory Report' },
     generatedAt: { type: String, default: '' },
     reports: { type: Object, default: () => ({}) },
     reportSettings: { type: Object, default: () => ({}) },
     libraryInformation: { type: Object, default: () => ({}) },
 });
 
-const reportType = ref('Book Inventory Report');
+const reportType = ref(props.reportType);
 const categoryFilter = ref('All');
 const statusFilter = ref('All');
 const startDate = ref('');
 const endDate = ref('');
+const reportLoading = ref(false);
+const reportLoadError = ref('');
 const isPrinting = ref(false);
 const isExporting = ref(false);
 const reportActionError = ref('');
@@ -27,6 +30,27 @@ const dateRangeError = computed(() =>
         ? 'Start date must be on or before the end date.'
         : ''
 );
+
+watch(reportType, (selectedType) => {
+    statusFilter.value = 'All';
+    if (props.prototypeMode) return;
+
+    reportLoading.value = true;
+    reportLoadError.value = '';
+    reportActionError.value = '';
+    router.get('/admin_dashboard/reports', { reportType: selectedType }, {
+        only: ['reports'],
+        preserveState: true,
+        preserveScroll: true,
+        replace: true,
+        onError: () => {
+            reportLoadError.value = 'Unable to load the selected report. Please try again.';
+        },
+        onFinish: () => {
+            reportLoading.value = false;
+        },
+    });
+});
 
 const reportRows = computed(() => {
     const rows = props.reports[reportType.value] || [];
@@ -57,7 +81,7 @@ const availableStatuses = computed(() => {
 });
 
 const printReport = async () => {
-    if (dateRangeError.value || isPrinting.value) return;
+    if (dateRangeError.value || isPrinting.value || reportLoading.value) return;
     isPrinting.value = true;
     document.getElementById('libra-report-print-settings')?.remove();
     const printSettings = document.createElement('style');
@@ -77,7 +101,7 @@ const printReport = async () => {
 };
 
 const exportCsv = () => {
-    if (dateRangeError.value || !reportRows.value.length || isExporting.value) return;
+    if (dateRangeError.value || !reportRows.value.length || isExporting.value || reportLoading.value) return;
     isExporting.value = true;
     reportActionError.value = '';
     try {
@@ -153,16 +177,17 @@ const exportCsv = () => {
                 </div>
 
                 <div class="flex gap-2">
-                    <button type="button" @click="printReport" :disabled="!!dateRangeError || isPrinting" class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3.5 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="button" @click="printReport" :disabled="!!dateRangeError || isPrinting || reportLoading" class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3.5 py-2 text-xs font-semibold hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-50">
                         <Printer class="h-4 w-4" /> {{ isPrinting ? 'Preparing...' : 'Print Report' }}
                     </button>
-                    <button type="button" @click="exportCsv" :disabled="!reportRows.length || !!dateRangeError || isExporting" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
+                    <button type="button" @click="exportCsv" :disabled="!reportRows.length || !!dateRangeError || isExporting || reportLoading" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
                         <Download class="h-4 w-4" /> {{ isExporting ? 'Preparing...' : 'Export CSV' }}
                     </button>
                 </div>
             </div>
             <p v-if="dateRangeError" role="alert" class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{{ dateRangeError }}</p>
             <p v-if="reportActionError" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ reportActionError }}</p>
+            <p v-if="reportLoadError" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ reportLoadError }}</p>
 
             <div class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white p-6 sm:p-8 shadow-xs print:border-0 print:shadow-none">
                 <div class="text-center border-b border-stone-200 pb-4 mb-6">
@@ -174,7 +199,10 @@ const exportCsv = () => {
                     <p class="text-xs text-gray-500 mt-1">Generated: {{ generatedAt }}</p>
                 </div>
 
-                <p v-if="!reportRows.length" class="py-10 text-center text-sm text-gray-500">
+                <p v-if="reportLoading" role="status" class="py-10 text-center text-sm text-gray-500">
+                    Loading {{ reportType.toLowerCase() }}...
+                </p>
+                <p v-else-if="!reportRows.length" class="py-10 text-center text-sm text-gray-500">
                     No records match the selected filters.
                 </p>
 

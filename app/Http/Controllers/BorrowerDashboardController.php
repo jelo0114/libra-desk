@@ -18,12 +18,26 @@ class BorrowerDashboardController extends Controller
     {
         $borrower = $request->user();
         $borrowerId = $borrower->getAuthIdentifier();
-        $activeBorrowings = Borrowing::query()
+        $borrowingStats = Borrowing::query()
+            ->where('borrower_id', $borrowerId)
+            ->selectRaw('SUM(CASE WHEN returned_date IS NULL THEN 1 ELSE 0 END) as active_count')
+            ->selectRaw('SUM(CASE WHEN returned_date IS NOT NULL THEN 1 ELSE 0 END) as returned_count')
+            ->selectRaw('SUM(CASE WHEN returned_date IS NULL AND due_date < ? THEN 1 ELSE 0 END) as overdue_count', [today()->toDateString()])
+            ->firstOrFail();
+        $recentBorrowings = Borrowing::query()
             ->with('book:id,title,author')
             ->where('borrower_id', $borrowerId)
             ->whereNull('returned_date')
             ->orderBy('due_date')
+            ->limit(5)
             ->get();
+        $activeBorrowingCount = (int) $borrowingStats->active_count;
+        $activeBookIds = Borrowing::query()
+            ->where('borrower_id', $borrowerId)
+            ->whereNull('returned_date')
+            ->pluck('book_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
         $requests = BorrowingRequest::query()
             ->with('book:id,title')
             ->where('borrower_id', $borrowerId)
@@ -42,16 +56,14 @@ class BorrowerDashboardController extends Controller
             throw new \LogicException('The circulation_settings row with id 1 is missing.');
         }
 
-        $pendingRequests = BorrowingRequest::query()
+        $activeRequests = BorrowingRequest::query()
             ->where('borrower_id', $borrowerId)
-            ->where('status', 'Pending')
-            ->count();
-        $approvedRequests = BorrowingRequest::query()
-            ->where('borrower_id', $borrowerId)
-            ->where('status', 'Approved')
-            ->count();
+            ->whereIn('status', ['Pending', 'Approved'])
+            ->get(['book_id', 'status']);
+        $pendingRequests = $activeRequests->where('status', 'Pending')->count();
+        $approvedRequests = $activeRequests->where('status', 'Approved')->count();
         $borrowingLimit = (int) $settings->borrowing_limit;
-        $capacityUsed = $activeBorrowings->count() + $pendingRequests + $approvedRequests;
+        $capacityUsed = $activeBorrowingCount + $pendingRequests + $approvedRequests;
 
         return Inertia::render('Borrower/borrower_dashboard', [
             'borrower' => [
@@ -61,17 +73,10 @@ class BorrowerDashboardController extends Controller
                 'member_since' => $borrower->created_at?->format('F j, Y'),
             ],
             'summary' => [
-                'borrowedBooks' => $activeBorrowings->count(),
+                'borrowedBooks' => $activeBorrowingCount,
                 'pendingRequests' => $pendingRequests,
-                'returnedBooks' => Borrowing::query()
-                    ->where('borrower_id', $borrowerId)
-                    ->whereNotNull('returned_date')
-                    ->count(),
-                'overdueBooks' => Borrowing::query()
-                    ->where('borrower_id', $borrowerId)
-                    ->whereNull('returned_date')
-                    ->whereDate('due_date', '<', today())
-                    ->count(),
+                'returnedBooks' => (int) $borrowingStats->returned_count,
+                'overdueBooks' => (int) $borrowingStats->overdue_count,
                 'unpaidFines' => (float) Fine::query()
                     ->where('borrower_id', $borrowerId)
                     ->where('status', 'Unpaid')
@@ -84,14 +89,12 @@ class BorrowerDashboardController extends Controller
             ],
             'capacityUsed' => $capacityUsed,
             'remainingCapacity' => max(0, $borrowingLimit - $capacityUsed),
-            'activeBookIds' => $activeBorrowings->pluck('book_id')->map(fn ($id): int => (int) $id)->all(),
-            'requestedBookIds' => BorrowingRequest::query()
-                ->where('borrower_id', $borrowerId)
-                ->whereIn('status', ['Pending', 'Approved'])
+            'activeBookIds' => $activeBookIds,
+            'requestedBookIds' => $activeRequests
                 ->pluck('book_id')
                 ->map(fn ($id): int => (int) $id)
                 ->all(),
-            'recentBorrowings' => $activeBorrowings->take(5)->map(fn (Borrowing $borrowing): array => [
+            'recentBorrowings' => $recentBorrowings->map(fn (Borrowing $borrowing): array => [
                 'id' => (int) $borrowing->id,
                 'bookTitle' => $borrowing->book->title,
                 'dueDate' => $borrowing->due_date?->format('Y-m-d'),

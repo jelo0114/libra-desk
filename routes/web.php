@@ -13,6 +13,7 @@ use App\Http\Controllers\Auth\BorrowerRegistrationController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\BorrowerCirculationController;
 use App\Http\Controllers\BorrowerDashboardController;
+use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\CirculationController;
 use App\Http\Controllers\UserNotificationController;
@@ -61,6 +62,7 @@ Route::middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])-
     Route::get('/catalog', [BorrowerCirculationController::class, 'catalog'])->name('borrower.catalog');
     Route::get('/requests', [BorrowerCirculationController::class, 'requests'])->name('borrower.requests');
     Route::post('/requests', [BorrowerCirculationController::class, 'storeRequest'])->name('borrower.requests.store');
+    Route::get('/categories/options', [CategoryController::class, 'options'])->name('borrower.categories.options');
     Route::delete('/requests/{borrowingRequest}', [BorrowerCirculationController::class, 'cancelRequest'])->name('borrower.requests.cancel');
     Route::get('/borrowings', [BorrowerCirculationController::class, 'borrowings'])->name('borrower.borrowings');
     Route::post('/returns', [BorrowerCirculationController::class, 'storeReturnRequest'])->name('borrower.returns.store');
@@ -110,7 +112,11 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::put('/books/{book}', [AdminBookController::class, 'update'])->name('admin.books.update');
     Route::delete('/books/{book}', [AdminBookController::class, 'destroy'])->name('admin.books.destroy');
     Route::post('/books/{book}/restore-damaged', [AdminBookController::class, 'restoreDamagedCopy'])->name('admin.books.restore-damaged');
-    Route::get('/categories', fn () => Inertia::render('Admin/Categories'))->name('admin.categories');
+    Route::get('/categories', [CategoryController::class, 'index'])->name('admin.categories');
+    Route::get('/categories/options', [CategoryController::class, 'options'])->name('admin.categories.options');
+    Route::post('/categories', [CategoryController::class, 'store'])->name('admin.categories.store');
+    Route::put('/categories/{category}', [CategoryController::class, 'update'])->name('admin.categories.update');
+    Route::delete('/categories/{category}', [CategoryController::class, 'destroy'])->name('admin.categories.destroy');
     Route::get('/borrowers', [AdminBorrowerController::class, 'index'])->name('admin.borrowers');
     Route::put('/borrowers/{user}', [AdminBorrowerController::class, 'update'])->name('admin.borrowers.update');
     Route::patch('/borrowers/{user}/status', [AdminBorrowerController::class, 'updateStatus'])->name('admin.borrowers.status');

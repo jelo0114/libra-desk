@@ -7,6 +7,7 @@ import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
 import PaginationBar from '@/Components/Admin/PaginationBar.vue';
+import { useCategorySynchronization } from '@/Composables/useCategorySynchronization';
 import {
     BookCheck,
     BookCopy,
@@ -30,6 +31,10 @@ const props = defineProps({
 });
 
 const page = usePage();
+const { categories, error: categorySyncError, refreshing: categoriesRefreshing } = useCategorySynchronization({
+    endpoint: '/admin_dashboard/categories/options',
+    initialCategories: props.categories,
+});
 const search = ref('');
 const categoryFilter = ref('All');
 const availabilityFilter = ref('All');
@@ -85,7 +90,10 @@ const form = reactive({
 const filteredBooks = computed(() => {
     const query = search.value.trim().toLowerCase();
 
-    return props.books
+    return props.books.map((book) => ({
+        ...book,
+        category: categoryNameById.value.get(String(book.categoryId)) ?? book.category,
+    }))
         .filter((book) => {
             const matchesQuery = !query
                 || book.title.toLowerCase().includes(query)
@@ -113,8 +121,28 @@ const paginatedBooks = computed(() => {
     return filteredBooks.value.slice(start, start + perPage);
 });
 
+const categoryNameById = computed(() => new Map(
+    categories.value.map((category) => [String(category.id), category.name]),
+));
+
 watch([search, categoryFilter, availabilityFilter, sortBy], () => {
     pageNum.value = 1;
+});
+
+watch(categories, (availableCategories) => {
+    if (
+        categoryFilter.value !== 'All'
+        && !availableCategories.some((category) => String(category.id) === String(categoryFilter.value))
+    ) {
+        categoryFilter.value = 'All';
+    }
+
+    if (
+        !editingBook.value
+        && !availableCategories.some((category) => String(category.id) === String(form.category_id))
+    ) {
+        form.category_id = availableCategories[0]?.id ?? '';
+    }
 });
 
 watch(viewMode, (mode) => {
@@ -130,7 +158,7 @@ const resetForm = () => {
         isbn: '',
         title: '',
         author: '',
-        category_id: props.categories[0]?.id ?? '',
+        category_id: categories.value[0]?.id ?? '',
         description: '',
         publication_year: '',
         total_copies: 1,
@@ -283,7 +311,7 @@ const changeExistingIsbn = () => {
     form.isbn = '';
     form.title = '';
     form.author = '';
-    form.category_id = props.categories[0]?.id || '';
+    form.category_id = categories.value[0]?.id || '';
     form.description = '';
     form.publication_year = '';
     form.total_copies = 1;
@@ -524,6 +552,8 @@ const confirmRepair = () => {
             >
                 {{ deleteError || repairError || page.props.errors?.book }}
             </div>
+            <p v-if="categorySyncError" role="status" class="text-xs text-amber-700">{{ categorySyncError }}</p>
+            <p v-else-if="categoriesRefreshing" role="status" class="text-xs text-gray-500">Refreshing categories…</p>
 
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <SummaryCard label="Total Titles" :value="props.summary.titles"><template #icon><BookOpen class="h-4 w-4" /></template></SummaryCard>
@@ -541,7 +571,7 @@ const confirmRepair = () => {
                     </div>
                     <select v-model="categoryFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
                             <option value="All">All Categories</option>
-                            <option v-for="category in props.categories" :key="category.id" :value="category.id">{{ category.name }}</option>
+                            <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                     </select>
                     <select v-model="availabilityFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
                         <option value="All">All Status</option>
@@ -559,15 +589,15 @@ const confirmRepair = () => {
                 </div>
 
                 <div class="flex flex-wrap gap-2">
-                    <button type="button" @click="openAdd('new')" :disabled="props.categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="button" @click="openAdd('new')" :disabled="categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:cursor-not-allowed disabled:opacity-50">
                         <Plus class="h-4 w-4" /> Add Book
                     </button>
-                    <button type="button" @click="openAdd('existing')" :disabled="props.categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl border border-[#1B4332] bg-white px-4 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#F8F5EE] disabled:cursor-not-allowed disabled:opacity-50">
+                    <button type="button" @click="openAdd('existing')" :disabled="categories.length === 0" class="inline-flex items-center gap-1.5 rounded-xl border border-[#1B4332] bg-white px-4 py-2 text-xs font-semibold text-[#1B4332] hover:bg-[#F8F5EE] disabled:cursor-not-allowed disabled:opacity-50">
                         <Plus class="h-4 w-4" /> Add Existing Book
                     </button>
                 </div>
             </div>
-            <p v-if="props.categories.length === 0" class="text-sm text-amber-800">
+            <p v-if="categories.length === 0" class="text-sm text-amber-800">
                 Add a category before adding books.
             </p>
 
@@ -779,7 +809,7 @@ const confirmRepair = () => {
                     <div>
                         <label for="book-category" class="mb-1 block font-medium">Category *</label>
                         <select id="book-category" v-model="form.category_id" required :disabled="!!existingBook" class="w-full rounded-xl border border-stone-200 px-3 py-2 disabled:bg-stone-50">
-                            <option v-for="category in props.categories" :key="category.id" :value="category.id">{{ category.name }}</option>
+                            <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
                         </select>
                         <p v-if="formErrors.category_id" role="alert" class="mt-1 text-[11px] text-red-600">{{ formErrors.category_id }}</p>
                     </div>

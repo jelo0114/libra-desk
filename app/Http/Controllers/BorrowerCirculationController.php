@@ -29,9 +29,27 @@ class BorrowerCirculationController extends Controller
     public function catalog(Request $request): Response
     {
         $borrower = $request->user();
-        $activeBorrowings = $borrower->borrowings()->whereNull('returned_date')->count();
-        $approvedReservations = $borrower->borrowingRequests()->where('status', 'Approved')->count();
-        $pendingRequests = $borrower->borrowingRequests()->where('status', 'Pending')->count();
+        $activeLoans = Borrowing::query()
+            ->where('borrower_id', $borrower->getAuthIdentifier())
+            ->whereNull('returned_date')
+            ->get(['id', 'book_id']);
+        $activeBorrowings = $activeLoans->count();
+        $activeRequests = $borrower->borrowingRequests()
+            ->whereIn('status', ['Pending', 'Approved'])
+            ->get(['book_id', 'status']);
+        $approvedReservations = $activeRequests->where('status', 'Approved')->count();
+        $pendingRequests = $activeRequests->where('status', 'Pending')->count();
+        $returnPendingBorrowingIds = $activeLoans->isEmpty()
+            ? collect()
+            : ReturnRequest::query()
+                ->whereIn('borrowing_id', $activeLoans->pluck('id'))
+                ->whereIn('status', ['Pending', 'Approved'])
+                ->pluck('borrowing_id');
+        $returnPendingBookIds = $activeLoans
+            ->whereIn('id', $returnPendingBorrowingIds)
+            ->pluck('book_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
 
         $books = Book::query()
             ->with('category:id,name')
@@ -40,6 +58,7 @@ class BorrowerCirculationController extends Controller
             ->map(fn (Book $book): array => [
                 'id' => (int) $book->id,
                 'bookCode' => $book->book_code,
+                'categoryId' => (int) $book->category_id,
                 'title' => $book->title,
                 'author' => $book->author,
                 'isbn' => $book->isbn,
@@ -54,12 +73,16 @@ class BorrowerCirculationController extends Controller
 
         return Inertia::render('Borrower/BookCatalog', [
             'books' => $books,
-            'categories' => Category::query()->orderBy('name')->pluck('name')->all(),
+            'categories' => Category::query()->orderBy('name')->get(['id', 'name']),
             'settings' => $this->settingsProps(),
             'borrowingCount' => $activeBorrowings + $approvedReservations + $pendingRequests,
-            'activeBookIds' => $borrower->borrowings()->whereNull('returned_date')->pluck('book_id')->map(fn ($id): int => (int) $id)->all(),
-            'requestedBookIds' => $borrower->borrowingRequests()
-                ->whereIn('status', ['Pending', 'Approved'])
+            'activeBookIds' => $activeLoans->pluck('book_id')->map(fn ($id): int => (int) $id)->all(),
+            'activeBorrowings' => $activeLoans->map(fn (Borrowing $borrowing): array => [
+                'bookId' => (int) $borrowing->book_id,
+                'borrowingId' => (int) $borrowing->id,
+            ])->all(),
+            'returnPendingBookIds' => $returnPendingBookIds,
+            'requestedBookIds' => $activeRequests
                 ->pluck('book_id')
                 ->map(fn ($id): int => (int) $id)
                 ->all(),
@@ -100,6 +123,7 @@ class BorrowerCirculationController extends Controller
         $userId = $request->user()->getAuthIdentifier();
         $pendingReturnIds = ReturnRequest::query()
             ->where('status', 'Pending')
+            ->whereHas('borrowing', fn ($query) => $query->where('borrower_id', $userId))
             ->pluck('borrowing_id')
             ->map(fn ($id): int => (int) $id)
             ->all();
@@ -158,7 +182,7 @@ class BorrowerCirculationController extends Controller
     public function returnRequests(Request $request): Response
     {
         $returns = ReturnRequest::query()
-            ->with('borrowing.book:id,title')
+            ->with('borrowing:id,book_id,borrowed_date,due_date', 'borrowing.book:id,title,author')
             ->whereHas('borrowing', fn ($query) => $query->where('borrower_id', $request->user()->getAuthIdentifier()))
             ->latest('request_date')
             ->get()
@@ -166,8 +190,13 @@ class BorrowerCirculationController extends Controller
                 'id' => (int) $returnRequest->id,
                 'returnId' => 'RET-'.$returnRequest->id,
                 'borrowingId' => (int) $returnRequest->borrowing_id,
+                'transactionId' => 'TXN-'.$returnRequest->borrowing_id,
                 'bookTitle' => $returnRequest->borrowing->book->title,
+                'bookAuthor' => $returnRequest->borrowing->book->author,
+                'borrowedDate' => $returnRequest->borrowing->borrowed_date?->format('Y-m-d'),
+                'dueDate' => $returnRequest->borrowing->due_date?->format('Y-m-d'),
                 'requestDate' => $returnRequest->request_date?->format('Y-m-d H:i'),
+                'processedAt' => $returnRequest->processed_at?->timezone('Asia/Manila')->format('Y-m-d H:i'),
                 'status' => $returnRequest->status,
                 'bookCondition' => $returnRequest->book_condition,
                 'conditionNotes' => $returnRequest->condition_notes,
@@ -183,16 +212,30 @@ class BorrowerCirculationController extends Controller
     public function fines(Request $request): Response
     {
         $userId = $request->user()->getAuthIdentifier();
+        $paymentRecords = FinePayment::query()
+            ->select([
+                'id', 'fine_id', 'borrower_id', 'payment_method', 'amount', 'reference_number',
+                'status', 'submitted_at', 'verified_at', 'rejection_reason', 'proof_path',
+            ])
+            ->with([
+                'fine:id,borrowing_id',
+                'fine.borrowing:id,book_id',
+                'fine.borrowing.book:id,title',
+            ])
+            ->where('borrower_id', $userId)
+            ->latest('submitted_at')
+            ->latest('id')
+            ->get();
+        $latestPayments = $paymentRecords->unique('fine_id')->keyBy('fine_id');
         $fines = Fine::query()
             ->with('borrowing.book:id,title,isbn')
-            ->with(['payments' => fn ($query) => $query->latest('submitted_at')])
             ->where('borrower_id', $userId)
             ->latest('created_at')
             ->get()
-            ->map(function (Fine $fine): array {
+            ->map(function (Fine $fine) use ($latestPayments): array {
                 $assessedAt = $fine->created_at?->timezone('Asia/Manila');
                 $paidAt = $fine->paid_at?->timezone('Asia/Manila');
-                $latestPayment = $fine->payments->first();
+                $latestPayment = $latestPayments->get($fine->getKey());
 
                 return [
                     'id' => (int) $fine->getKey(),
@@ -224,26 +267,21 @@ class BorrowerCirculationController extends Controller
                 ];
             })
             ->all();
-        $paymentHistory = FinePayment::query()
-            ->with('fine.borrowing.book:id,title')
-            ->where('borrower_id', $userId)
-            ->latest('submitted_at')
-            ->get()
-            ->map(fn (FinePayment $payment): array => [
-                'id' => (int) $payment->id,
-                'fineId' => 'FINE-'.$payment->fine_id,
-                'bookTitle' => $payment->fine?->borrowing?->book?->title ?? 'Unknown',
-                'method' => $payment->payment_method,
-                'amount' => (float) $payment->amount,
-                'referenceNumber' => $payment->reference_number,
-                'status' => $payment->status,
-                'submittedAt' => $payment->submitted_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
-                'verifiedAt' => $payment->verified_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
-                'rejectionReason' => $payment->rejection_reason,
-                'proofUrl' => $payment->proof_path
-                    ? route('borrower.fines.proof', $payment->getKey())
-                    : null,
-            ])
+        $paymentHistory = $paymentRecords->map(fn (FinePayment $payment): array => [
+            'id' => (int) $payment->id,
+            'fineId' => 'FINE-'.$payment->fine_id,
+            'bookTitle' => $payment->fine?->borrowing?->book?->title ?? 'Unknown',
+            'method' => $payment->payment_method,
+            'amount' => (float) $payment->amount,
+            'referenceNumber' => $payment->reference_number,
+            'status' => $payment->status,
+            'submittedAt' => $payment->submitted_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+            'verifiedAt' => $payment->verified_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+            'rejectionReason' => $payment->rejection_reason,
+            'proofUrl' => $payment->proof_path
+                ? route('borrower.fines.proof', $payment->getKey())
+                : null,
+        ])
             ->all();
         $librarySetting = LibrarySetting::query()->find(1);
 
@@ -389,12 +427,6 @@ class BorrowerCirculationController extends Controller
             }
 
             $book = Book::query()->lockForUpdate()->findOrFail($validated['book_id']);
-            if ($book->available_copies < 1) {
-                throw ValidationException::withMessages([
-                    'book_id' => 'This book has no available copies.',
-                ]);
-            }
-
             $duplicateRequest = BorrowingRequest::query()
                 ->where('borrower_id', $borrower->getKey())
                 ->where('book_id', $book->getKey())
@@ -406,9 +438,21 @@ class BorrowerCirculationController extends Controller
                 ->whereNull('returned_date')
                 ->exists();
 
-            if ($duplicateRequest || $alreadyBorrowed) {
+            if ($alreadyBorrowed) {
                 throw ValidationException::withMessages([
-                    'book_id' => 'You already have an active request or borrowing for this book.',
+                    'book_id' => 'You currently have this book borrowed and cannot borrow another copy until it is returned.',
+                ]);
+            }
+
+            if ($duplicateRequest) {
+                throw ValidationException::withMessages([
+                    'book_id' => 'You already have an active request for this book.',
+                ]);
+            }
+
+            if ($book->available_copies < 1) {
+                throw ValidationException::withMessages([
+                    'book_id' => 'This book has no available copies.',
                 ]);
             }
 

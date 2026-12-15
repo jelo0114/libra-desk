@@ -96,6 +96,7 @@ class AdminDashboardController extends Controller
             ->limit(6)
             ->get()
             ->map(fn (object $category): array => [
+                'id' => (int) $category->id,
                 'name' => $category->name,
                 'count' => (int) $category->borrow_count,
             ])
@@ -168,9 +169,9 @@ class AdminDashboardController extends Controller
             ->all();
 
         $availability = [
-            'total' => (int) Book::query()->sum('total_copies'),
-            'available' => (int) Book::query()->sum('available_copies'),
-            'borrowed' => (int) Borrowing::query()->whereNull('returned_date')->count(),
+            'total' => (int) $summaryRow->totalBooks,
+            'available' => (int) $summaryRow->availableBooks,
+            'borrowed' => (int) $summaryRow->borrowedBooks,
             'reserved' => (int) BorrowingRequest::query()->where('status', 'Approved')->count(),
             'damaged' => (int) Book::query()->sum('damaged_copies'),
         ];
@@ -210,5 +211,4 @@ class AdminDashboardController extends Controller
             ->groupByRaw("DATE({$column})")
             ->pluck('total', 'transaction_date');
     }
-
 }

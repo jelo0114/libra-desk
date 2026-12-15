@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted } from 'vue';
 import { router } from '@inertiajs/vue3';
 
-export function useInertiaPolling(only, { interval = 5000, enabled = () => true, data = () => ({}) } = {}) {
+export function useInertiaPolling(only, { interval = 15000, enabled = () => true, data = () => ({}) } = {}) {
     let timer = null;
     let refreshing = false;
 

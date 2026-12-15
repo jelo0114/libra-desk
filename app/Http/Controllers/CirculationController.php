@@ -31,6 +31,11 @@ class CirculationController extends Controller
     {
         $summary = $this->viewSummary('borrowing_requests_summary');
         $requests = DB::table('borrowing_requests_list')
+            ->select([
+                'id', 'requestId', 'borrowerId', 'borrowerName', 'username', 'bookId', 'bookTitle',
+                'requestDate', 'availableCopies', 'activeBorrowings', 'reservedBorrowings',
+                'borrowingLimit', 'status', 'notes', 'rejectionReason', 'releasedAt',
+            ])
             ->orderByDesc('id')
             ->get()
             ->map(fn (object $request): array => [
@@ -68,6 +73,10 @@ class CirculationController extends Controller
     {
         $summary = $this->viewSummary('active_borrowings_summary');
         $borrowings = DB::table('active_borrowings_list')
+            ->select([
+                'id', 'transactionId', 'borrowerId', 'borrowerName', 'username', 'bookId', 'bookTitle',
+                'borrowedDate', 'dueDate', 'remainingDays', 'overdueDays', 'status',
+            ])
             ->orderBy('dueDate')
             ->get()
             ->map(fn (object $borrowing): array => [
@@ -103,7 +112,24 @@ class CirculationController extends Controller
         $returns = DB::table('return_requests_list as return_list')
             ->join('borrowings', 'borrowings.id', '=', 'return_list.borrowingId')
             ->join('books', 'books.id', '=', 'borrowings.book_id')
-            ->select('return_list.*', 'books.isbn as isbn', 'books.replacement_cost as replacementCost')
+            ->select([
+                'return_list.id',
+                'return_list.returnId',
+                'return_list.borrowingId',
+                'return_list.borrowerName',
+                'return_list.username',
+                'return_list.bookTitle',
+                'return_list.requestDate',
+                'return_list.dueDate',
+                'return_list.overdueDays',
+                'return_list.bookCondition',
+                'return_list.conditionNotes',
+                'return_list.damageFee',
+                'return_list.overdueFee',
+                'return_list.status',
+                'books.isbn as isbn',
+                'books.replacement_cost as replacementCost',
+            ])
             ->orderByDesc('return_list.id')
             ->get()
             ->map(function (object $returnRequest) use ($settings): array {
@@ -141,6 +167,10 @@ class CirculationController extends Controller
     {
         $summary = $this->viewSummary('overdue_books_summary');
         $books = DB::table('overdue_books_list')
+            ->select([
+                'id', 'transactionId', 'borrowerId', 'borrowerName', 'username', 'contact', 'bookId',
+                'bookTitle', 'borrowedDate', 'dueDate', 'overdueDays', 'status', 'estimatedFine',
+            ])
             ->orderByDesc('overdueDays')
             ->get()
             ->map(fn (object $book): array => [
@@ -175,14 +205,37 @@ class CirculationController extends Controller
     {
         $summary = $this->viewSummary('fines_management_summary');
         $fines = Fine::query()
+            ->select([
+                'id', 'borrower_id', 'borrowing_id', 'fine_type', 'reason', 'overdue_days',
+                'amount', 'status', 'created_at', 'paid_at', 'paid_to',
+            ])
+            ->addSelect([
+                'latest_payment_id' => FinePayment::query()
+                    ->select('id')
+                    ->whereColumn('fine_id', 'fines.id')
+                    ->orderByRaw('submitted_at IS NULL')
+                    ->latest('submitted_at')
+                    ->latest('id')
+                    ->limit(1),
+            ])
             ->with(['borrower:id,name,username,borrower_id', 'borrowing.book:id,title,isbn'])
-            ->with(['payments' => fn ($query) => $query->latest('submitted_at')])
             ->latest('created_at')
-            ->get()
-            ->map(function (Fine $fine): array {
+            ->get();
+        $latestPaymentIds = $fines->pluck('latest_payment_id')->filter();
+        $latestPayments = $latestPaymentIds->isEmpty()
+            ? collect()
+            : FinePayment::query()
+                ->whereIn('id', $latestPaymentIds)
+                ->get([
+                    'id', 'payment_method', 'status', 'reference_number',
+                    'submitted_at', 'verified_at', 'rejection_reason', 'proof_path',
+                ])
+                ->keyBy('id');
+        $fines = $fines
+            ->map(function (Fine $fine) use ($latestPayments): array {
                 $assessedAt = $fine->created_at?->timezone('Asia/Manila');
                 $paidAt = $fine->paid_at?->timezone('Asia/Manila');
-                $latestPayment = $fine->payments->first();
+                $latestPayment = $latestPayments->get($fine->latest_payment_id);
 
                 return [
                     'id' => (int) $fine->getKey(),

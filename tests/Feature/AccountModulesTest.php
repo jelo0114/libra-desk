@@ -315,8 +315,39 @@ class AccountModulesTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Admin/ActivityLogs')
-                ->where('logs.0.formattedDate', '01/02/2026')
-                ->where('logs.0.time', '03:04:05 AM')
+                ->where('logs.data.0.formattedDate', '01/02/2026')
+                ->where('logs.data.0.time', '03:04:05 AM')
+            );
+    }
+
+    public function test_activity_log_results_are_paginated_and_searchable(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        foreach (range(1, 55) as $number) {
+            ActivityLog::query()->create([
+                'user_id' => $admin->getKey(),
+                'action' => 'Category updated',
+                'description' => "Updated category {$number}.",
+            ]);
+        }
+
+        $this->actingAs($admin)
+            ->get('/admin_dashboard/activity-logs')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Admin/ActivityLogs')
+                ->where('logs.per_page', 50)
+                ->where('logs.total', 55)
+                ->has('logs.data', 50)
+            );
+
+        $this->actingAs($admin)
+            ->get('/admin_dashboard/activity-logs?search=category%2055')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('logs.total', 1)
+                ->where('logs.data.0.description', 'Updated category 55.')
             );
     }
 }

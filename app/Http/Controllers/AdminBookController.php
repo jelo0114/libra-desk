@@ -23,13 +23,34 @@ class AdminBookController extends Controller
 {
     public function index(): Response
     {
-        $totalCopies = (int) Book::query()->sum('total_copies');
-        $availableCopies = (int) Book::query()->sum('available_copies');
+        $inventory = Book::query()
+            ->selectRaw('COUNT(*) as titles')
+            ->selectRaw('COALESCE(SUM(total_copies), 0) as total_copies')
+            ->selectRaw('COALESCE(SUM(available_copies), 0) as available_copies')
+            ->selectRaw('COALESCE(SUM(CASE WHEN available_copies = 0 THEN 1 ELSE 0 END), 0) as unavailable')
+            ->firstOrFail();
         $borrowedCopies = (int) Borrowing::query()->whereNull('returned_date')->count();
         $reservedCopies = (int) BorrowingRequest::query()->where('status', 'Approved')->count();
 
         return Inertia::render('Admin/Books', [
             'books' => Book::query()
+                ->select([
+                    'id',
+                    'category_id',
+                    'title',
+                    'author',
+                    'isbn',
+                    'description',
+                    'publication_year',
+                    'total_copies',
+                    'available_copies',
+                    'damaged_copies',
+                    'destroyed_copies',
+                    'lost_copies',
+                    'replacement_cost',
+                    'cover_image',
+                    'book_code',
+                ])
                 ->with('category:id,name')
                 ->orderBy('title')
                 ->get()
@@ -57,12 +78,12 @@ class AdminBookController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name']),
             'summary' => [
-                'titles' => Book::query()->count(),
-                'totalCopies' => $totalCopies,
-                'availableCopies' => $availableCopies,
+                'titles' => (int) $inventory->titles,
+                'totalCopies' => (int) $inventory->total_copies,
+                'availableCopies' => (int) $inventory->available_copies,
                 'borrowedCopies' => $borrowedCopies,
                 'reservedCopies' => $reservedCopies,
-                'unavailable' => Book::query()->where('available_copies', 0)->count(),
+                'unavailable' => (int) $inventory->unavailable,
             ],
         ]);
     }

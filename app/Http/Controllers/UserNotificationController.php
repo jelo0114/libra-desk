@@ -18,7 +18,7 @@ class UserNotificationController extends Controller
             ->where('user_id', $request->user()->getKey())
             ->latest('created_at')
             ->limit(250)
-            ->get()
+            ->get(['id', 'type', 'title', 'message', 'read_at', 'created_at'])
             ->map(fn (UserNotification $notification): array => [
                 'id' => $notification->getKey(),
                 'type' => $notification->type,

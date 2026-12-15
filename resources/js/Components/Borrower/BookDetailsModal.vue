@@ -15,9 +15,17 @@ defineProps({
         type: String,
         default: '',
     },
+    canReturn: {
+        type: Boolean,
+        default: false,
+    },
+    returnPending: {
+        type: Boolean,
+        default: false,
+    },
 });
 
-const emit = defineEmits(['close', 'borrow']);
+const emit = defineEmits(['close', 'borrow', 'return']);
 </script>
 
 <template>
@@ -94,6 +102,21 @@ const emit = defineEmits(['close', 'borrow']);
                     Close
                 </button>
                 <button
+                    v-if="canReturn"
+                    type="button"
+                    @click="emit('return', book)"
+                    class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#40916C]"
+                >
+                    Request Return
+                </button>
+                <span
+                    v-else-if="returnPending"
+                    class="rounded-xl bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800"
+                >
+                    Return Pending
+                </span>
+                <button
+                    v-else
                     type="button"
                     :disabled="!canBorrow"
                     @click="emit('borrow', book)"

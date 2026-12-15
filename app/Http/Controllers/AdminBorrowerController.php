@@ -25,6 +25,18 @@ class AdminBorrowerController extends Controller
 
         $borrowers = DB::table('borrower_management_list as borrower_list')
             ->join('users', 'users.id', '=', 'borrower_list.id')
+            ->select([
+                'borrower_list.id',
+                'borrower_list.borrowerId',
+                'borrower_list.fullName',
+                'borrower_list.username',
+                'borrower_list.contact',
+                'borrower_list.registeredDate',
+                'borrower_list.activeBorrowings',
+                'borrower_list.overdueBooks',
+                'borrower_list.fines',
+                'borrower_list.status',
+            ])
             ->where('users.role', User::ROLE_BORROWER)
             ->orderBy('borrower_list.fullName')
             ->get()
@@ -158,6 +170,7 @@ class AdminBorrowerController extends Controller
 
         return DB::table('borrower_borrowing_history')
             ->where('userId', $borrower->getKey())
+            ->select(['id', 'bookTitle', 'borrowedDate', 'dueDate', 'returnedDate', 'status'])
             ->orderByDesc('borrowedDate')
             ->get()
             ->map(fn (object $record): array => [
@@ -180,6 +193,7 @@ class AdminBorrowerController extends Controller
 
         return DB::table('borrower_fines_details')
             ->where('userId', $borrower->getKey())
+            ->select(['id', 'bookTitle', 'amount', 'reason', 'status', 'createdAt', 'paidAt'])
             ->orderByDesc('createdAt')
             ->get()
             ->map(fn (object $record): array => [

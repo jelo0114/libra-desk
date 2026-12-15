@@ -1,24 +1,31 @@
 <script setup>
-import { computed, ref } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { Head, router } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
 import { Search } from 'lucide-vue-next';
 
 const props = defineProps({
     prototypeMode: { type: Boolean, default: false },
-    logs: { type: Array, default: () => [] },
+    logs: { type: [Array, Object], default: () => ({ data: [], current_page: 1, last_page: 1, total: 0 }) },
+    actions: { type: Array, default: () => [] },
+    filters: { type: Object, default: () => ({ search: '', action: 'All', date: '' }) },
 });
 
-const search = ref('');
-const actionFilter = ref('All');
-const dateFilter = ref('');
+const search = ref(props.filters.search || '');
+const actionFilter = ref(props.filters.action || 'All');
+const dateFilter = ref(props.filters.date || '');
+let filterTimer = null;
 
-const actions = computed(() => ['All', ...new Set(props.logs.map((l) => l.action))]);
+const rows = computed(() => Array.isArray(props.logs) ? props.logs : (props.logs.data || []));
+const actionOptions = computed(() => [
+    'All',
+    ...new Set(props.prototypeMode ? rows.value.map((log) => log.action) : props.actions),
+]);
 
 const filtered = computed(() => {
     const q = search.value.trim().toLowerCase();
-    return props.logs.filter((l) => {
+    return rows.value.filter((l) => {
         const matchQ =
             !q ||
             l.description.toLowerCase().includes(q) ||
@@ -29,6 +36,40 @@ const filtered = computed(() => {
         const matchD = !dateFilter.value || l.date === dateFilter.value;
         return matchQ && matchA && matchD;
     });
+});
+
+const pageNumber = computed(() => Array.isArray(props.logs) ? 1 : props.logs.current_page || 1);
+const totalPages = computed(() => Array.isArray(props.logs) ? 1 : props.logs.last_page || 1);
+const totalItems = computed(() => Array.isArray(props.logs) ? filtered.value.length : props.logs.total || 0);
+const visibleLogs = computed(() => props.prototypeMode ? filtered.value : rows.value);
+
+const queryFilters = () => ({
+    search: search.value.trim() || undefined,
+    action: actionFilter.value === 'All' ? undefined : actionFilter.value,
+    date: dateFilter.value || undefined,
+});
+
+const navigate = (page = 1) => {
+    router.get('/admin_dashboard/activity-logs', {
+        ...queryFilters(),
+        ...(page > 1 ? { page } : {}),
+    }, {
+        only: ['logs', 'filters', 'actions'],
+        preserveState: false,
+        preserveScroll: true,
+        replace: true,
+    });
+};
+
+watch([search, actionFilter, dateFilter], () => {
+    if (props.prototypeMode) return;
+
+    if (filterTimer !== null) clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => navigate(), 300);
+});
+
+onBeforeUnmount(() => {
+    if (filterTimer !== null) clearTimeout(filterTimer);
 });
 </script>
 
@@ -43,12 +84,12 @@ const filtered = computed(() => {
                     <input v-model="search" type="text" placeholder="Search activity logs..." class="w-full rounded-xl border border-stone-200 pl-9 pr-3 py-2 text-sm" />
                 </div>
                 <select v-model="actionFilter" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
-                    <option v-for="a in actions" :key="a" :value="a">{{ a === 'All' ? 'All Actions' : a }}</option>
+                    <option v-for="a in actionOptions" :key="a" :value="a">{{ a === 'All' ? 'All Actions' : a }}</option>
                 </select>
                 <input v-model="dateFilter" type="date" class="rounded-xl border border-stone-200 px-3 py-2 text-sm" />
             </div>
 
-            <EmptyState v-if="filtered.length === 0" title="No activity logs found" />
+            <EmptyState v-if="visibleLogs.length === 0" title="No activity logs found" />
 
             <div v-else class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white shadow-xs">
                 <table class="w-full text-left text-sm">
@@ -65,7 +106,7 @@ const filtered = computed(() => {
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-stone-100">
-                        <tr v-for="log in filtered" :key="log.id">
+                        <tr v-for="log in visibleLogs" :key="log.id">
                             <td class="px-4 py-3 font-mono text-xs font-semibold text-[#1B4332]">{{ log.id }}</td>
                             <td class="px-4 py-3 text-xs">{{ log.user }} ({{ log.role }})</td>
                             <td class="px-4 py-3 text-xs font-semibold">{{ log.action }}</td>
@@ -77,6 +118,23 @@ const filtered = computed(() => {
                         </tr>
                     </tbody>
                 </table>
+            </div>
+            <div v-if="!prototypeMode && totalPages > 1" class="flex items-center justify-between rounded-2xl border border-stone-200/80 bg-white px-4 py-3 text-xs text-gray-600 shadow-xs">
+                <span>Page {{ pageNumber }} of {{ totalPages }} ({{ totalItems }} activities)</span>
+                <div class="flex items-center gap-2">
+                    <button
+                        type="button"
+                        :disabled="pageNumber <= 1"
+                        @click="navigate(pageNumber - 1)"
+                        class="rounded-lg border border-stone-200 px-3 py-1 font-semibold hover:bg-stone-50 disabled:opacity-40"
+                    >Previous</button>
+                    <button
+                        type="button"
+                        :disabled="pageNumber >= totalPages"
+                        @click="navigate(pageNumber + 1)"
+                        class="rounded-lg border border-stone-200 px-3 py-1 font-semibold hover:bg-stone-50 disabled:opacity-40"
+                    >Next</button>
+                </div>
             </div>
         </div>
     </AdminLayout>

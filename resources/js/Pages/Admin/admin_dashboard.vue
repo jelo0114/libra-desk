@@ -5,6 +5,7 @@ import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import SummaryCard from '@/Components/Borrower/SummaryCard.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
+import { useCategorySynchronization } from '@/Composables/useCategorySynchronization';
 import {
     Activity,
     AlertTriangle,
@@ -36,6 +37,10 @@ const props = defineProps({
 });
 
 const page = usePage();
+const { categories: synchronizedCategories } = useCategorySynchronization({
+    endpoint: '/admin_dashboard/categories/options',
+    initialCategories: props.categoryStats,
+});
 
 const basePrefix = computed(() =>
     props.prototypeMode || page.url.startsWith('/prototype/admin_dashboard')
@@ -45,6 +50,16 @@ const basePrefix = computed(() =>
 
 const greetingName = computed(() => props.admin.name);
 const chartRange = ref(props.chartRange);
+const categoryStats = computed(() => {
+    const categoryNames = new Map(
+        synchronizedCategories.value.map((category) => [String(category.id), category.name]),
+    );
+
+    return props.categoryStats.map((category) => ({
+        ...category,
+        name: categoryNames.get(String(category.id)) ?? category.name,
+    }));
+});
 const detailReq = ref(null);
 const approveTarget = ref(null);
 const rejectTarget = ref(null);
@@ -63,7 +78,7 @@ const maxTrendValue = computed(() =>
 );
 
 const maxCategoryCount = computed(() =>
-    Math.max(1, ...props.categoryStats.map((category) => category.count))
+    Math.max(1, ...categoryStats.value.map((category) => category.count))
 );
 
 const availabilityRatio = computed(() => {
@@ -327,7 +342,7 @@ const confirmReject = () => {
                 <div class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-xs">
                     <h3 class="font-serif text-base font-semibold text-[#1F2937] mb-4">Most Borrowed Categories</h3>
                     <div class="space-y-3">
-                        <div v-for="cat in props.categoryStats" :key="cat.name">
+                        <div v-for="cat in categoryStats" :key="cat.id">
                             <div class="flex justify-between text-xs mb-1">
                                 <span class="font-medium text-[#1F2937]">{{ cat.name }}</span>
                                 <span class="text-gray-500">{{ cat.count }}</span>
@@ -336,7 +351,7 @@ const confirmReject = () => {
                                 <div class="h-full rounded-full bg-[#40916C]" :style="{ width: `${(cat.count / maxCategoryCount) * 100}%` }" />
                             </div>
                         </div>
-                        <p v-if="props.categoryStats.length === 0" class="text-sm text-gray-500">No borrowing activity yet.</p>
+                        <p v-if="categoryStats.length === 0" class="text-sm text-gray-500">No borrowing activity yet.</p>
                     </div>
                 </div>
 
