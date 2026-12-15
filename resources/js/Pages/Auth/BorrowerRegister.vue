@@ -3,13 +3,14 @@ import { ref } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import AuthLayout from '@/Layouts/AuthLayout.vue';
 import AccessCodeInput from '@/Components/AccessCodeInput.vue';
-import { ArrowLeft, User, UserCheck, UserPlus } from 'lucide-vue-next';
+import { ArrowLeft, Mail, User, UserCheck, UserPlus } from 'lucide-vue-next';
 
 const showTermsSummary = ref(false);
 
 const form = useForm({
     name: '',
     username: '',
+    email: '',
     access_code: '',
     access_code_confirmation: '',
     terms: false,
@@ -23,6 +24,10 @@ const submit = () => {
     }
     if (!/^[a-zA-Z0-9._-]{3,50}$/.test(form.username.trim())) {
         form.setError('username', 'Username must be 3-50 characters using letters, numbers, dots, underscores, or hyphens.');
+        return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+        form.setError('email', 'Enter a valid email address.');
         return;
     }
     if (form.access_code.length < 8) {
@@ -120,23 +125,52 @@ const submit = () => {
                 </p>
             </div>
 
-            <!-- Access Code -->
+            <!-- Email Address -->
+            <div>
+                <label for="email" class="mb-1.5 block text-sm font-medium text-[#1F2937]">
+                    Email Address
+                </label>
+                <div class="relative">
+                    <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-[#40916C]">
+                        <Mail class="h-4 w-4" />
+                    </div>
+                    <input
+                        id="email"
+                        v-model="form.email"
+                        type="email"
+                        autocomplete="email"
+                        placeholder="you@example.com"
+                        required
+                        :class="[
+                            'block w-full rounded-xl border bg-white py-2.5 pl-10 pr-4 text-sm text-[#1F2937] placeholder-gray-400 shadow-xs transition duration-150 focus:outline-none focus:ring-2',
+                            form.errors.email
+                                ? 'border-red-400 focus:border-red-500 focus:ring-red-200'
+                                : 'border-stone-200 focus:border-[#40916C] focus:ring-[#D8F3DC]',
+                        ]"
+                    />
+                </div>
+                <p v-if="form.errors.email" class="mt-1.5 text-xs font-medium text-red-600">
+                    {{ form.errors.email }}
+                </p>
+            </div>
+
+            <!-- Password -->
             <AccessCodeInput
                 id="access_code"
                 v-model="form.access_code"
-                label="Access Code"
+                label="Password"
                 placeholder="Minimum 8 characters"
                 autocomplete="new-password"
                 hint="Must be at least 8 characters."
                 :error="form.errors.access_code"
             />
 
-            <!-- Confirm Access Code -->
+            <!-- Confirm Password -->
             <AccessCodeInput
                 id="access_code_confirmation"
                 v-model="form.access_code_confirmation"
-                label="Confirm Access Code"
-                placeholder="Re-enter your access code"
+                label="Confirm Password"
+                placeholder="Re-enter your password"
                 autocomplete="new-password"
                 :error="form.errors.access_code_confirmation"
             />
@@ -167,7 +201,7 @@ const submit = () => {
                     v-if="showTermsSummary"
                     class="mt-2.5 rounded-xl border border-[#40916C]/25 bg-[#F8F5EE] p-3 text-xs leading-relaxed text-gray-600"
                 >
-                    Borrowers agree to keep their Access Code confidential, provide accurate account details, and follow Libra Desk borrowing policies.
+                    Borrowers agree to keep their password confidential, provide accurate account details, and follow Libra Desk borrowing policies.
                 </div>
 
                 <p v-if="form.errors.terms" class="mt-1.5 text-xs font-medium text-red-600">

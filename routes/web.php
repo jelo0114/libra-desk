@@ -10,6 +10,7 @@ use App\Http\Controllers\AdminReportController;
 use App\Http\Controllers\AdminSettingsController;
 use App\Http\Controllers\Auth\BorrowerAuthController;
 use App\Http\Controllers\Auth\BorrowerRegistrationController;
+use App\Http\Controllers\Auth\EmailVerificationController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\BorrowerCirculationController;
 use App\Http\Controllers\BorrowerDashboardController;
@@ -38,6 +39,11 @@ Route::middleware('guest')->group(function (): void {
 
     Route::get('/register', [BorrowerRegistrationController::class, 'create'])->name('register');
     Route::post('/register', [BorrowerRegistrationController::class, 'store'])->name('register.store');
+
+    Route::get('/verify-email', [EmailVerificationController::class, 'show'])->name('verification.notice');
+    Route::post('/verify-email', [EmailVerificationController::class, 'verify'])->name('verification.verify');
+    Route::post('/verify-email/resend', [EmailVerificationController::class, 'resend'])->name('verification.resend');
+    Route::post('/verify-email/change-email', [EmailVerificationController::class, 'changeEmail'])->name('verification.change-email');
 });
 
 Route::post('/logout', LogoutController::class)

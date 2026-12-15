@@ -23,10 +23,17 @@ class BorrowerAuthController extends Controller
     public function create(Request $request): Response
     {
         $lastUsername = $request->session()->get('auth.login.last_username');
+        $pendingVerificationUserId = $request->session()->get('pending_email_verification_user_id');
         $lockout = $this->authService->lockoutState(
             $request,
             is_string($lastUsername) ? $lastUsername : null,
         );
+        $verificationResendAvailable = is_numeric($pendingVerificationUserId)
+            && User::query()
+                ->whereKey($pendingVerificationUserId)
+                ->where('role', User::ROLE_BORROWER)
+                ->whereHas('emailVerification')
+                ->exists();
 
         if ($lockout === null) {
             $request->session()->forget('auth.login.last_username');
@@ -35,6 +42,7 @@ class BorrowerAuthController extends Controller
         return Inertia::render('Auth/BorrowerLogin', [
             'status' => session('status'),
             'lockout' => $lockout,
+            'verificationResendAvailable' => $verificationResendAvailable,
             'csrfToken' => csrf_token(),
             'oldUsername' => old('username', ''),
         ]);

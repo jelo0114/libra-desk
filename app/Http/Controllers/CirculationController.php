@@ -213,7 +213,6 @@ class CirculationController extends Controller
                 'latest_payment_id' => FinePayment::query()
                     ->select('id')
                     ->whereColumn('fine_id', 'fines.id')
-                    ->orderByRaw('submitted_at IS NULL')
                     ->latest('submitted_at')
                     ->latest('id')
                     ->limit(1),

@@ -50,6 +50,7 @@ const filteredBorrowers = computed(() => {
         const matchesSearch = !query
             || (borrower.borrowerId || '').toLowerCase().includes(query)
             || borrower.name.toLowerCase().includes(query)
+            || (borrower.email || '').toLowerCase().includes(query)
             || borrower.username.toLowerCase().includes(query);
         const matchesStatus = statusFilter.value === 'All' || borrower.status === statusFilter.value;
 
@@ -293,11 +294,12 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="overflow-x-auto rounded-2xl border border-stone-200/80 bg-white shadow-xs">
-                <table class="w-full min-w-[980px] text-left text-sm">
+                <table class="w-full min-w-[1180px] text-left text-sm">
                     <thead class="border-b border-stone-100 bg-[#F8F5EE]/70 text-xs font-semibold uppercase text-gray-500">
                         <tr>
                             <th class="px-4 py-3">Borrower ID</th>
                             <th class="px-4 py-3">Full Name / Username</th>
+                            <th class="px-4 py-3">Email</th>
                             <th class="px-4 py-3">Contact</th>
                             <th class="px-4 py-3">Registered</th>
                             <th class="px-4 py-3">Active</th>
@@ -313,6 +315,11 @@ onBeforeUnmount(() => {
                             <td class="px-4 py-3">
                                 <p class="font-medium text-[#1F2937]">{{ borrower.name }}</p>
                                 <p class="text-xs text-gray-500">@{{ borrower.username }}</p>
+                            </td>
+                            <td class="px-4 py-3 text-xs text-gray-600">
+                                <span class="block max-w-[220px] truncate" :title="borrower.email || ''">
+                                    {{ borrower.email || '—' }}
+                                </span>
                             </td>
                             <td class="px-4 py-3 text-xs text-gray-600">{{ borrower.contactNumber || '—' }}</td>
                             <td class="px-4 py-3 text-xs text-gray-600">{{ formatDate(borrower.registrationDate) }}</td>
@@ -357,7 +364,7 @@ onBeforeUnmount(() => {
                             </td>
                         </tr>
                         <tr v-if="filteredBorrowers.length === 0">
-                            <td colspan="9" class="px-4 py-10">
+                            <td colspan="10" class="px-4 py-10">
                                 <EmptyState title="No borrowers found" />
                             </td>
                         </tr>

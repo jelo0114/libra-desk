@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Auth;
 
-use App\Models\User;
 use App\Models\ActivityLog;
+use App\Mail\EmailVerificationCode;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -46,23 +48,38 @@ class AuthenticationTest extends TestCase
 
     public function test_borrower_can_register_and_cannot_self_assign_admin_role(): void
     {
+        config(['mail.default' => 'smtp']);
+        Mail::fake();
+
         $response = $this->post('/register', [
             'name' => 'Clara Oswald',
             'username' => 'clara.oswald',
+            'email' => 'clara.oswald@example.test',
             'access_code' => 'SecretCode123',
             'access_code_confirmation' => 'SecretCode123',
             'terms' => true,
             'role' => User::ROLE_ADMIN,
         ]);
 
-        $response->assertRedirect(route('login'));
+        $response->assertRedirect(route('verification.notice'));
         $response->assertSessionHas('status');
         $this->assertGuest();
+        $this->assertDatabaseMissing('users', ['email' => 'clara.oswald@example.test']);
 
+        $code = null;
+        Mail::assertSent(EmailVerificationCode::class, function (EmailVerificationCode $mail) use (&$code): bool {
+            $code = $mail->code;
+
+            return true;
+        });
+        $this->post('/verify-email', ['code' => $code])
+            ->assertRedirect(route('login'));
         $user = User::query()->where('username', 'clara.oswald')->firstOrFail();
 
         $this->assertSame('Clara Oswald', $user->name);
+        $this->assertSame('clara.oswald@example.test', $user->email);
         $this->assertSame(User::ROLE_BORROWER, $user->role);
+        $this->assertNull($user->email_verified_at);
         $this->assertNotSame('SecretCode123', $user->password);
         $this->assertTrue(Hash::check('SecretCode123', $user->password));
     }
@@ -74,6 +91,7 @@ class AuthenticationTest extends TestCase
         $response = $this->from('/register')->post('/register', [
             'name' => 'Test Reader',
             'username' => 'existing_reader',
+            'email' => 'reader@example.test',
             'access_code' => 'short',
             'access_code_confirmation' => 'mismatch',
             'terms' => false,

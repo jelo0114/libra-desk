@@ -3,6 +3,7 @@
 namespace App\Services\Auth;
 
 use App\Models\ActivityLog;
+use App\Models\EmailVerification;
 use App\Models\User;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Http\Request;
@@ -47,6 +48,22 @@ class RoleAuthenticationService
         ], $remember);
 
         $user = Auth::user();
+        if (
+            $authenticated
+            && $user instanceof User
+            && $user->isBorrower()
+            && EmailVerification::query()->where('user_id', $user->getKey())->exists()
+        ) {
+            Auth::guard('web')->logout();
+            Cookie::queue(Cookie::forget(Auth::guard('web')->getRecallerName()));
+            $request->session()->regenerate();
+            $request->session()->put('pending_email_verification_user_id', $user->getKey());
+
+            throw ValidationException::withMessages([
+                'username' => 'Please verify your email address before logging in.',
+            ]);
+        }
+
         if (! $authenticated || ! $user instanceof User || ($user->isBorrower() && $user->status !== 'Active')) {
             if ($authenticated) {
                 Auth::guard('web')->logout();
@@ -67,6 +84,7 @@ class RoleAuthenticationService
         RateLimiter::clear($keys['ip_attempts']);
         RateLimiter::clear($keys['ip_lockout']);
         $request->session()->forget('auth.login.last_username');
+        $request->session()->forget('pending_email_verification_user_id');
         $request->session()->regenerate();
 
         $this->recordSecurityEvent(

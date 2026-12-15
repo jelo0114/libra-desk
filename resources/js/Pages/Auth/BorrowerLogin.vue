@@ -15,6 +15,10 @@ const props = defineProps({
         type: Object,
         default: null,
     },
+    verificationResendAvailable: {
+        type: Boolean,
+        default: false,
+    },
     errors: {
         type: Object,
         default: () => ({}),
@@ -145,6 +149,18 @@ const submit = (event) => {
         >
             <AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
             <span>{{ loginError }}</span>
+        </div>
+        <div
+            v-if="verificationResendAvailable"
+            class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+            <p>Need a new verification code?</p>
+            <Link
+                href="/verify-email"
+                class="mt-2 inline-flex font-semibold text-[#1B4332] underline underline-offset-2 hover:text-[#40916C]"
+            >
+                Resend verification code
+            </Link>
         </div>
 
         <form
