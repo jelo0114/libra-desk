@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\UserNotification;
+use App\Services\NotificationDestination;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,7 @@ class UserNotificationController extends Controller
                 'date' => $notification->created_at
                     ? Carbon::parse($notification->created_at)->timezone('Asia/Manila')->format('m/d/Y h:i:s A')
                     : '—',
+                'actionUrl' => app(NotificationDestination::class)->for($notification, $request->user()),
             ]);
 
         return Inertia::render($request->user()->isAdmin() ? 'Admin/Notifications' : 'Borrower/Notifications', [

@@ -23,6 +23,8 @@ class UpdateAdminSettingsRequest extends FormRequest
             'library.librarian_name' => ['nullable', 'string', 'max:255'],
             'library.opening_time' => ['nullable', 'date_format:H:i'],
             'library.closing_time' => ['nullable', 'date_format:H:i'],
+            'library.gcash_account_name' => ['nullable', 'string', 'max:255'],
+            'library.gcash_account_number' => ['nullable', 'string', 'max:255'],
             'library.operating_days' => ['required', 'array', 'min:1'],
             'library.operating_days.*' => ['required', Rule::in(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])],
             'circulation.borrowing_limit' => ['required', 'integer', 'min:1', 'max:100'],

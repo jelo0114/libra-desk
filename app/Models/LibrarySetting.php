@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Model;
     'opening_time',
     'closing_time',
     'operating_days',
+    'gcash_account_name',
+    'gcash_account_number',
 ])]
 class LibrarySetting extends Model
 {

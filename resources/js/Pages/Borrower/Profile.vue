@@ -4,16 +4,21 @@ import { Head, useForm, usePage } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
+import { Eye, EyeOff } from 'lucide-vue-next';
 
 const props = defineProps({ profile: { type: Object, required: true } });
 const page = usePage();
 const profileConfirmOpen = ref(false);
 const passwordConfirmOpen = ref(false);
+const showCurrentPassword = ref(false);
+const showNewPassword = ref(false);
+const showConfirmPassword = ref(false);
 const profileForm = useForm({
     name: props.profile.name,
     username: props.profile.username,
     email: props.profile.email || '',
     phone: props.profile.phone || '',
+    address: props.profile.address || '',
     profile_picture: null,
 });
 const passwordForm = useForm({
@@ -22,6 +27,9 @@ const passwordForm = useForm({
     password_confirmation: '',
 });
 const initials = computed(() => props.profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase());
+const updatePhone = (event) => {
+    profileForm.phone = event.target.value.replace(/\D/g, '').slice(0, 11);
+};
 const saveProfile = () => { profileConfirmOpen.value = true; };
 const confirmSaveProfile = () => profileForm.put('/borrower_dashboard/profile', {
     preserveScroll: true,
@@ -86,12 +94,17 @@ const confirmChangePassword = () => passwordForm.put('/borrower_dashboard/passwo
                             </div>
                             <div>
                                 <label class="mb-1 block text-xs font-medium">Contact Number</label>
-                                <input v-model="profileForm.phone" type="tel" inputmode="tel" maxlength="20" pattern="(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]" title="Enter a valid phone number with at least 7 digits." class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <input v-model="profileForm.phone" type="tel" inputmode="numeric" maxlength="11" pattern="[0-9]{11}" title="Enter an 11-digit contact number." class="w-full rounded-xl border border-stone-200 px-3 py-2" @input="updatePhone" />
                                 <p v-if="profileForm.errors.phone" class="mt-1 text-xs text-red-600">{{ profileForm.errors.phone }}</p>
                             </div>
                             <div class="sm:col-span-2">
+                                <label class="mb-1 block text-xs font-medium">Address</label>
+                                <textarea v-model="profileForm.address" maxlength="1000" rows="3" class="w-full rounded-xl border border-stone-200 px-3 py-2"></textarea>
+                                <p v-if="profileForm.errors.address" class="mt-1 text-xs text-red-600">{{ profileForm.errors.address }}</p>
+                            </div>
+                            <div class="sm:col-span-2">
                                 <label class="mb-1 block text-xs font-medium">Profile Picture</label>
-                                <input type="file" accept="image/*" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" @input="profileForm.profile_picture = $event.target.files[0]" />
+                                <input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="w-full rounded-xl border border-stone-200 px-3 py-2 text-sm" @input="profileForm.profile_picture = $event.target.files[0]" />
                                 <p v-if="profileForm.errors.profile_picture" class="mt-1 text-xs text-red-600">{{ profileForm.errors.profile_picture }}</p>
                             </div>
                         </div>
@@ -103,17 +116,26 @@ const confirmChangePassword = () => passwordForm.put('/borrower_dashboard/passwo
                         <div class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
                             <div>
                                 <label class="mb-1 block text-xs font-medium">Current Password</label>
-                                <input v-model="passwordForm.current_password" type="password" required autocomplete="current-password" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <div class="relative">
+                                    <input v-model="passwordForm.current_password" :type="showCurrentPassword ? 'text' : 'password'" required autocomplete="current-password" class="w-full rounded-xl border border-stone-200 px-3 py-2 pr-10" />
+                                    <button type="button" @click="showCurrentPassword = !showCurrentPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Show or hide current password"><Eye v-if="showCurrentPassword" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" /></button>
+                                </div>
                                 <p v-if="passwordForm.errors.current_password" class="mt-1 text-xs text-red-600">{{ passwordForm.errors.current_password }}</p>
                             </div>
                             <div>
                                 <label class="mb-1 block text-xs font-medium">New Password</label>
-                                <input v-model="passwordForm.password" type="password" required autocomplete="new-password" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <div class="relative">
+                                    <input v-model="passwordForm.password" :type="showNewPassword ? 'text' : 'password'" required autocomplete="new-password" minlength="8" class="w-full rounded-xl border border-stone-200 px-3 py-2 pr-10" />
+                                    <button type="button" @click="showNewPassword = !showNewPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Show or hide new password"><Eye v-if="showNewPassword" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" /></button>
+                                </div>
                                 <p v-if="passwordForm.errors.password" class="mt-1 text-xs text-red-600">{{ passwordForm.errors.password }}</p>
                             </div>
                             <div>
                                 <label class="mb-1 block text-xs font-medium">Confirm Password</label>
-                                <input v-model="passwordForm.password_confirmation" type="password" required autocomplete="new-password" class="w-full rounded-xl border border-stone-200 px-3 py-2" />
+                                <div class="relative">
+                                    <input v-model="passwordForm.password_confirmation" :type="showConfirmPassword ? 'text' : 'password'" required autocomplete="new-password" class="w-full rounded-xl border border-stone-200 px-3 py-2 pr-10" />
+                                    <button type="button" @click="showConfirmPassword = !showConfirmPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Show or hide password confirmation"><Eye v-if="showConfirmPassword" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" /></button>
+                                </div>
                             </div>
                         </div>
                         <button :disabled="passwordForm.processing" type="submit" class="rounded-xl border border-[#1B4332] px-4 py-2 text-xs font-semibold text-[#1B4332] disabled:opacity-50">Update Password</button>

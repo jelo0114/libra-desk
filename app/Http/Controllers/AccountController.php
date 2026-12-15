@@ -29,11 +29,12 @@ class AccountController extends Controller
                 'username' => $user->username,
                 'email' => $user->email,
                 'phone' => $user->phone,
+                'address' => $user->address,
                 'role' => $user->role,
                 'status' => $user->status ?? 'Active',
                 'registeredAt' => $user->created_at?->timezone('Asia/Manila')->format('m/d/Y'),
                 'photoUrl' => $user->profile_photo_path
-                    ? Storage::disk('public')->url($user->profile_photo_path)
+                    ? '/storage/'.ltrim(preg_replace('#^storage/#', '', $user->profile_photo_path), '/')
                     : null,
             ],
         ]);
@@ -47,6 +48,7 @@ class AccountController extends Controller
             'username' => is_string($request->input('username')) ? trim($request->input('username')) : $request->input('username'),
             'email' => is_string($request->input('email')) ? trim($request->input('email')) : $request->input('email'),
             'phone' => is_string($request->input('phone')) ? trim($request->input('phone')) : $request->input('phone'),
+            'address' => is_string($request->input('address')) ? trim($request->input('address')) : $request->input('address'),
         ]);
 
         $validated = $request->validate([
@@ -60,8 +62,11 @@ class AccountController extends Controller
                 Rule::unique('users', 'username')->ignore($user->getKey()),
             ],
             'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->getKey())],
-            'phone' => ['nullable', 'string', 'max:20', 'regex:/^(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]$/'],
-            'profile_picture' => ['nullable', 'image', 'max:2048'],
+            'phone' => $user->isBorrower()
+                ? ['nullable', 'string', 'digits:11']
+                : ['nullable', 'string', 'max:20', 'regex:/^(?=(?:.*[0-9]){7,})\+?[0-9][0-9\s().-]{5,18}[0-9]$/'],
+            'address' => ['nullable', 'string', 'max:1000'],
+            'profile_picture' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
 
         $oldPhoto = $user->profile_photo_path;
@@ -75,6 +80,7 @@ class AccountController extends Controller
             $lockedUser->username = $validated['username'];
             $lockedUser->email = $validated['email'] ?? null;
             $lockedUser->phone = $validated['phone'] ?? null;
+            $lockedUser->address = $validated['address'] ?? null;
 
             if ($newPhoto !== null) {
                 $lockedUser->profile_photo_path = $newPhoto;

@@ -4,6 +4,7 @@ import { Head, router } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
 import { Bell, CheckCheck } from 'lucide-vue-next';
+import NotificationDetailsModal from '@/Components/NotificationDetailsModal.vue';
 
 const props = defineProps({
     notifications: { type: Array, default: () => [] },
@@ -11,10 +12,25 @@ const props = defineProps({
 });
 
 const tab = ref('all');
+const selectedNotification = ref(null);
 const displayed = computed(() =>
     tab.value === 'unread' ? props.notifications.filter((item) => !item.read) : props.notifications
 );
 const markRead = (id) => router.patch(`/borrower_dashboard/notifications/${id}/read`, {}, { preserveScroll: true });
+const openNotification = (notification) => {
+    if (notification.actionUrl) {
+        router.patch(`/borrower_dashboard/notifications/${notification.id}/read`, {}, {
+            preserveScroll: true,
+            onSuccess: () => router.visit(notification.actionUrl),
+        });
+        return;
+    }
+
+    router.patch(`/borrower_dashboard/notifications/${notification.id}/read`, {}, {
+        preserveScroll: true,
+        onSuccess: () => { selectedNotification.value = notification; },
+    });
+};
 const markAllRead = () => router.patch('/borrower_dashboard/notifications/read-all', {}, { preserveScroll: true });
 </script>
 
@@ -41,19 +57,20 @@ const markAllRead = () => router.patch('/borrower_dashboard/notifications/read-a
 
             <div v-else class="space-y-2.5">
                 <div v-for="notification in displayed" :key="notification.id" :class="['flex items-start justify-between gap-4 rounded-2xl border p-4 shadow-2xs', notification.read ? 'border-stone-200/80 bg-white' : 'border-[#40916C]/40 bg-[#D8F3DC]/25']">
-                    <div class="flex items-start gap-3">
+                    <button type="button" class="flex items-start gap-3 text-left" @click="openNotification(notification)">
                         <Bell class="mt-0.5 h-4 w-4 shrink-0 text-[#1B4332]" />
                         <div>
                             <p class="text-sm font-semibold">{{ notification.title }}</p>
                             <p class="text-xs text-gray-600">{{ notification.message }}</p>
                             <p class="mt-1 text-[11px] text-gray-400">{{ notification.type }} · {{ notification.date }}</p>
                         </div>
-                    </div>
+                    </button>
                     <button v-if="!notification.read" type="button" @click="markRead(notification.id)" class="shrink-0 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#1B4332]">
                         Mark as Read
                     </button>
                 </div>
             </div>
+            <NotificationDetailsModal :notification="selectedNotification" @close="selectedNotification = null" />
         </div>
     </BorrowerLayout>
 </template>

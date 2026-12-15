@@ -99,6 +99,8 @@ class AdminSettingsController extends Controller
             'librarian_name' => $validated['library']['librarian_name'] ?? null,
             'opening_time' => $validated['library']['opening_time'] ?? null,
             'closing_time' => $validated['library']['closing_time'] ?? null,
+            'gcash_account_name' => $validated['library']['gcash_account_name'] ?? null,
+            'gcash_account_number' => $validated['library']['gcash_account_number'] ?? null,
             'operating_days' => array_values(array_unique($validated['library']['operating_days'])),
         ];
         if ($newLogo !== null) {
@@ -162,6 +164,9 @@ class AdminSettingsController extends Controller
     public function updatePolicies(Request $request): RedirectResponse
     {
         $validated = $request->validate([
+            'library' => ['nullable', 'array:gcash_account_name,gcash_account_number'],
+            'library.gcash_account_name' => ['nullable', 'string', 'max:255'],
+            'library.gcash_account_number' => ['nullable', 'string', 'max:255'],
             'circulation' => ['required', 'array:borrowing_limit,borrowing_days,overdue_rate,require_borrowing_approval,require_return_confirmation,exclude_weekends,block_unpaid_fines'],
             'circulation.borrowing_limit' => ['required', 'integer', 'min:1', 'max:100'],
             'circulation.borrowing_days' => ['required', 'integer', 'min:1', 'max:365'],
@@ -176,6 +181,12 @@ class AdminSettingsController extends Controller
             'fine.lost_book_fine' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
         ]);
 
+        if (isset($validated['library'])) {
+            $library = LibrarySetting::query()->lockForUpdate()->findOrFail(1);
+            $library->gcash_account_name = $validated['library']['gcash_account_name'] ?? null;
+            $library->gcash_account_number = $validated['library']['gcash_account_number'] ?? null;
+            $library->save();
+        }
         $this->persistPolicySettings($request, $validated['circulation'], $validated['fine']);
 
         return back(303)->with('status', 'Borrowing and fine policies saved.');

@@ -7,7 +7,11 @@ use App\Models\Book;
 use App\Models\Borrowing;
 use App\Models\BorrowingRequest;
 use App\Models\Category;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\Fine;
+use App\Models\FinePayment;
+use App\Models\LibrarySetting;
 use App\Models\ReturnRequest;
 use App\Models\User;
 use App\Services\NotificationService;
@@ -65,7 +69,7 @@ class BorrowerCirculationController extends Controller
     public function requests(Request $request): Response
     {
         $requests = BorrowingRequest::query()
-            ->with('book:id,title')
+            ->with('book.category:id,name')
             ->where('borrower_id', $request->user()->getAuthIdentifier())
             ->latest('request_date')
             ->get()
@@ -74,10 +78,16 @@ class BorrowerCirculationController extends Controller
                 'requestId' => 'REQ-'.$borrowingRequest->id,
                 'bookId' => (int) $borrowingRequest->book_id,
                 'bookTitle' => $borrowingRequest->book->title,
+                'bookAuthor' => $borrowingRequest->book->author,
+                'bookIsbn' => $borrowingRequest->book->isbn,
+                'bookCategory' => $borrowingRequest->book->category?->name ?? 'Uncategorized',
+                'coverImageUrl' => $this->coverImageUrl($borrowingRequest->book->cover_image),
                 'requestDate' => $borrowingRequest->request_date?->format('Y-m-d H:i'),
+                'requestedBorrowingDate' => $borrowingRequest->requested_borrowing_date?->format('Y-m-d'),
                 'status' => $borrowingRequest->status,
                 'notes' => $borrowingRequest->notes,
                 'rejectionReason' => $borrowingRequest->rejection_reason,
+                'reviewedAt' => $borrowingRequest->reviewed_at?->format('Y-m-d H:i'),
                 'releasedAt' => $borrowingRequest->released_at?->format('Y-m-d H:i'),
             ])
             ->all();
@@ -175,12 +185,14 @@ class BorrowerCirculationController extends Controller
         $userId = $request->user()->getAuthIdentifier();
         $fines = Fine::query()
             ->with('borrowing.book:id,title,isbn')
+            ->with(['payments' => fn ($query) => $query->latest('submitted_at')])
             ->where('borrower_id', $userId)
             ->latest('created_at')
             ->get()
             ->map(function (Fine $fine): array {
                 $assessedAt = $fine->created_at?->timezone('Asia/Manila');
                 $paidAt = $fine->paid_at?->timezone('Asia/Manila');
+                $latestPayment = $fine->payments->first();
 
                 return [
                     'id' => (int) $fine->getKey(),
@@ -197,12 +209,51 @@ class BorrowerCirculationController extends Controller
                     'assessedTime' => $assessedAt?->format('H:i:s'),
                     'paidDate' => $paidAt?->format('Y-m-d'),
                     'paidTime' => $paidAt?->format('H:i:s'),
+                    'latestPayment' => $latestPayment ? [
+                        'id' => (int) $latestPayment->id,
+                        'method' => $latestPayment->payment_method,
+                        'status' => $latestPayment->status,
+                        'referenceNumber' => $latestPayment->reference_number,
+                        'submittedAt' => $latestPayment->submitted_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+                        'verifiedAt' => $latestPayment->verified_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+                        'rejectionReason' => $latestPayment->rejection_reason,
+                        'proofUrl' => $latestPayment->proof_path
+                            ? route('borrower.fines.proof', $latestPayment->getKey())
+                            : null,
+                    ] : null,
                 ];
             })
             ->all();
+        $paymentHistory = FinePayment::query()
+            ->with('fine.borrowing.book:id,title')
+            ->where('borrower_id', $userId)
+            ->latest('submitted_at')
+            ->get()
+            ->map(fn (FinePayment $payment): array => [
+                'id' => (int) $payment->id,
+                'fineId' => 'FINE-'.$payment->fine_id,
+                'bookTitle' => $payment->fine?->borrowing?->book?->title ?? 'Unknown',
+                'method' => $payment->payment_method,
+                'amount' => (float) $payment->amount,
+                'referenceNumber' => $payment->reference_number,
+                'status' => $payment->status,
+                'submittedAt' => $payment->submitted_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+                'verifiedAt' => $payment->verified_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+                'rejectionReason' => $payment->rejection_reason,
+                'proofUrl' => $payment->proof_path
+                    ? route('borrower.fines.proof', $payment->getKey())
+                    : null,
+            ])
+            ->all();
+        $librarySetting = LibrarySetting::query()->find(1);
 
         return Inertia::render('Borrower/MyFines', [
             'fines' => $fines,
+            'paymentHistory' => $paymentHistory,
+            'gcash' => [
+                'accountName' => $librarySetting?->gcash_account_name ?: 'Libra Desk Library',
+                'accountNumber' => $librarySetting?->gcash_account_number ?: 'Not configured',
+            ],
             'summary' => [
                 'total' => array_sum(array_column($fines, 'amount')),
                 'paid' => array_sum(array_map(
@@ -218,11 +269,113 @@ class BorrowerCirculationController extends Controller
         ]);
     }
 
+    public function submitFinePayment(Request $request, Fine $fine, NotificationService $notifications): RedirectResponse
+    {
+        $validated = $request->validate([
+            'payment_method' => ['required', 'in:GCash,Cash'],
+            'reference_number' => ['nullable', 'string', 'max:100'],
+            'proof' => ['required_if:payment_method,GCash', 'nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        DB::transaction(function () use ($request, $fine, $validated, $notifications): void {
+            $borrower = User::query()->lockForUpdate()->findOrFail($request->user()->getAuthIdentifier());
+            $lockedFine = Fine::query()->where('borrower_id', $borrower->getKey())->lockForUpdate()->findOrFail($fine->getKey());
+
+            if ($lockedFine->status === 'Paid') {
+                throw ValidationException::withMessages(['fine' => 'This fine has already been paid.']);
+            }
+
+            $pending = FinePayment::query()
+                ->where('fine_id', $lockedFine->getKey())
+                ->where('status', 'Pending Verification')
+                ->lockForUpdate()
+                ->exists();
+            if ($pending) {
+                throw ValidationException::withMessages(['payment' => 'A payment attempt is already pending verification.']);
+            }
+
+            $proofPath = null;
+            if ($request->hasFile('proof')) {
+                $proofPath = $request->file('proof')->store('fine-proofs', 'local');
+            }
+
+            $payment = FinePayment::query()->create([
+                'fine_id' => $lockedFine->getKey(),
+                'borrower_id' => $borrower->getKey(),
+                'payment_method' => $validated['payment_method'],
+                'amount' => $lockedFine->amount,
+                'reference_number' => $validated['reference_number'] ?? null,
+                'proof_path' => $proofPath,
+                'status' => 'Pending Verification',
+                'submitted_at' => now(),
+            ]);
+
+            $lockedFine->update(['status' => 'Pending Verification']);
+
+            $conversation = Conversation::query()->firstOrCreate(
+                ['borrower_id' => $borrower->getKey(), 'fine_id' => null],
+                ['subject' => 'Message to Library']
+            );
+            $reference = $payment->reference_number ? ' Reference number: '.$payment->reference_number.'.' : '';
+            $message = $validated['payment_method'] === 'GCash'
+                ? 'I have submitted my GCash payment proof for Fine #'.str_pad((string) $lockedFine->getKey(), 3, '0', STR_PAD_LEFT).'. Please verify my payment.'
+                : 'I intend to pay Fine #'.str_pad((string) $lockedFine->getKey(), 3, '0', STR_PAD_LEFT).' by cash at the library counter.';
+            ConversationMessage::query()->create([
+                'conversation_id' => $conversation->getKey(),
+                'sender_id' => $borrower->getKey(),
+                'message' => $message.' Fine ID: '.$lockedFine->getKey().'. Book: '.($lockedFine->borrowing?->book?->title ?? 'Unknown').'. Amount: PHP '.number_format((float) $lockedFine->amount, 2).'.'.$reference,
+                'attachment_path' => $proofPath,
+            ]);
+
+            $notifications->send(
+                $borrower,
+                'fines',
+                'Fine payment submitted',
+                'Your '.$validated['payment_method'].' payment for Fine #'.$lockedFine->getKey().' is pending verification.',
+                'fine-payment-submitted-'.$payment->getKey(),
+            );
+            $notifications->sendToAdmins(
+                'fine_payment_updates',
+                'Fine payment submitted',
+                $borrower->name.' submitted '.$validated['payment_method'].' payment for Fine #'.$lockedFine->getKey().' (PHP '.number_format((float) $lockedFine->amount, 2).').',
+                'fine-payment-admin-'.$payment->getKey(),
+            );
+            $this->logActivity(
+                $request,
+                'Fine payment submitted',
+                'Submitted '.$validated['payment_method'].' payment attempt #'.$payment->getKey().' for fine #'.$lockedFine->getKey().'.',
+                ['category' => 'Fine Payment']
+            );
+        }, 3);
+
+        return redirect()->route('borrower.fines', [], 303)->with(
+            'status',
+            $validated['payment_method'] === 'GCash'
+                ? 'GCash payment proof submitted. Pending verification.'
+                : 'Cash payment intent recorded. Please proceed to the library counter.'
+        );
+    }
+
+    public function finePaymentProof(Request $request, FinePayment $payment)
+    {
+        $borrowerId = $request->user()->getAuthIdentifier();
+        if ($request->user()->role !== User::ROLE_ADMIN
+            && (int) $payment->borrower_id !== (int) $borrowerId) {
+            abort(403);
+        }
+        abort_if(! $payment->proof_path, 404);
+
+        $disk = Storage::disk('local')->exists($payment->proof_path) ? 'local' : 'public';
+
+        return response()->file(Storage::disk($disk)->path($payment->proof_path));
+    }
+
     public function storeRequest(Request $request, NotificationService $notifications): RedirectResponse
     {
         $validated = $request->validate([
             'book_id' => ['required', 'integer', 'exists:books,id'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'requested_borrowing_date' => ['nullable', 'date', 'after_or_equal:today'],
         ]);
 
         $autoBorrowed = false;
@@ -285,6 +438,7 @@ class BorrowerCirculationController extends Controller
                 'request_date' => now(),
                 'status' => $requiresApproval ? 'Pending' : 'Released',
                 'notes' => $validated['notes'] ?? null,
+                'requested_borrowing_date' => $validated['requested_borrowing_date'] ?? null,
                 'reviewed_at' => $requiresApproval ? null : now(),
                 'released_at' => $requiresApproval ? null : now(),
             ]);
@@ -552,7 +706,15 @@ class BorrowerCirculationController extends Controller
             return null;
         }
 
-        if (filter_var($path, FILTER_VALIDATE_URL) || str_starts_with($path, '/')) {
+        if (filter_var($path, FILTER_VALIDATE_URL)) {
+            $parts = parse_url($path);
+            if (! in_array(strtolower($parts['host'] ?? ''), ['localhost', '127.0.0.1', '0.0.0.0'], true)) {
+                return $path;
+            }
+            $path = $parts['path'] ?? '';
+        }
+
+        if (str_starts_with($path, '/')) {
             return $path;
         }
 
@@ -560,7 +722,7 @@ class BorrowerCirculationController extends Controller
             $path = substr($path, strlen('storage/'));
         }
 
-        return Storage::disk('public')->url($path);
+        return '/storage/'.ltrim($path, '/');
     }
 
     private function logActivity(int $userId, string $action, string $description): void

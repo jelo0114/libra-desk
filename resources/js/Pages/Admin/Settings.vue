@@ -10,6 +10,7 @@ const props = defineProps({
     circulationSettings: { type: Object, required: true },
     fineSettings: { type: Object, required: true },
     systemSettings: { type: Object, required: true },
+    librarySettings: { type: Object, required: true },
 });
 
 const page = usePage();
@@ -35,6 +36,7 @@ const notificationLabels = {
     lost_book_alerts: 'Lost Book Alerts',
 };
 const defaultPolicy = () => ({
+    library: { gcash_account_name: '', gcash_account_number: '' },
     circulation: {
         borrowing_limit: 3,
         borrowing_days: 3,
@@ -56,6 +58,10 @@ const password = useForm({
     password_confirmation: '',
 });
 const policy = useForm({
+    library: {
+        gcash_account_name: props.librarySettings.gcash_account_name || '',
+        gcash_account_number: props.librarySettings.gcash_account_number || '',
+    },
     circulation: {
         borrowing_limit: props.circulationSettings.borrowing_limit,
         borrowing_days: props.circulationSettings.borrowing_days,
@@ -103,6 +109,10 @@ const confirmSavePolicies = () => policy.put('/admin_dashboard/settings/policies
     },
 });
 const cancelPolicies = () => {
+    policy.library = {
+        gcash_account_name: props.librarySettings.gcash_account_name || '',
+        gcash_account_number: props.librarySettings.gcash_account_number || '',
+    };
     policy.circulation = {
         borrowing_limit: props.circulationSettings.borrowing_limit,
         borrowing_days: props.circulationSettings.borrowing_days,
@@ -235,6 +245,16 @@ const confirmResetNotifications = () => {
                         <p v-if="Object.keys(policy.errors).length" role="alert" class="text-sm text-red-600">
                             {{ Object.values(policy.errors).join(' ') }}
                         </p>
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <label class="text-sm font-medium text-gray-700">
+                                GCash Account Name
+                                <input v-model="policy.library.gcash_account_name" maxlength="255" class="mt-1 w-full rounded-lg border border-stone-200 px-3 py-2 text-sm" />
+                            </label>
+                            <label class="text-sm font-medium text-gray-700">
+                                GCash Account Number
+                                <input v-model="policy.library.gcash_account_number" maxlength="255" class="mt-1 w-full rounded-lg border border-stone-200 px-3 py-2 text-sm" />
+                            </label>
+                        </div>
                         <div class="grid gap-4 md:grid-cols-3">
                             <label class="text-sm font-medium text-gray-700">
                                 Maximum Borrowed Books

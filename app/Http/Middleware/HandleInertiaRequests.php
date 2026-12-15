@@ -3,8 +3,9 @@
 namespace App\Http\Middleware;
 
 use App\Models\UserNotification;
+use App\Models\UserSetting;
+use App\Services\NotificationDestination;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -49,7 +50,7 @@ class HandleInertiaRequests extends Middleware
                     'username' => $user->username,
                     'role' => $user->role,
                     'profilePhotoUrl' => $user->profile_photo_path
-                        ? Storage::disk('public')->url($user->profile_photo_path)
+                        ? '/storage/'.ltrim(preg_replace('#^storage/#', '', $user->profile_photo_path), '/')
                         : null,
                 ] : null,
             ],
@@ -68,12 +69,13 @@ class HandleInertiaRequests extends Middleware
                         'message' => $notification->message,
                         'read' => $notification->read_at !== null,
                         'createdAt' => $notification->created_at?->timezone('Asia/Manila')->format('m/d/Y h:i A'),
+                        'actionUrl' => app(NotificationDestination::class)->for($notification, $user),
                     ])
                     ->all()
                 : [],
             'userSettings' => $user ? [
                 'accountPreferences' => $settings?->effectiveAccountPreferences()
-                    ?? \App\Models\UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
+                    ?? UserSetting::DEFAULT_ACCOUNT_PREFERENCES,
             ] : null,
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),

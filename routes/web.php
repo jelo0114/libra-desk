@@ -13,6 +13,7 @@ use App\Http\Controllers\Auth\BorrowerRegistrationController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\BorrowerCirculationController;
 use App\Http\Controllers\BorrowerDashboardController;
+use App\Http\Controllers\ChatController;
 use App\Http\Controllers\CirculationController;
 use App\Http\Controllers\UserNotificationController;
 use App\Models\User;
@@ -42,6 +43,12 @@ Route::post('/logout', LogoutController::class)
     ->middleware('auth')
     ->name('logout');
 
+Route::middleware(['auth'])->prefix('chat')->group(function (): void {
+    Route::get('/conversations', [ChatController::class, 'index'])->name('chat.conversations.index');
+    Route::post('/conversations/{conversation}/messages', [ChatController::class, 'store'])->name('chat.messages.store');
+    Route::get('/messages/{message}/attachment', [ChatController::class, 'attachment'])->name('chat.attachments.show');
+});
+
 Route::get('/borrower/dashboard', BorrowerDashboardController::class)
     ->middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])
     ->name('borrower.dashboard');
@@ -60,6 +67,8 @@ Route::middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])-
     Route::get('/returns', [BorrowerCirculationController::class, 'returnRequests'])->name('borrower.returns');
     Route::get('/history', [BorrowerCirculationController::class, 'history'])->name('borrower.history');
     Route::get('/fines', [BorrowerCirculationController::class, 'fines'])->name('borrower.fines');
+    Route::post('/fines/{fine}/payment', [BorrowerCirculationController::class, 'submitFinePayment'])->name('borrower.fines.payment');
+    Route::get('/fine-payments/{payment}/proof', [BorrowerCirculationController::class, 'finePaymentProof'])->name('borrower.fines.proof');
     Route::get('/notifications', [UserNotificationController::class, 'index'])->name('borrower.notifications');
     Route::patch('/notifications/{notification}/read', [UserNotificationController::class, 'markRead'])->name('borrower.notifications.read');
     Route::patch('/notifications/read-all', [UserNotificationController::class, 'markAllRead'])->name('borrower.notifications.read-all');
@@ -88,6 +97,12 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
         ->name('admin.returns.reject');
     Route::post('/fines/{fine}/payment', [CirculationController::class, 'recordPayment'])
         ->name('admin.fines.payment');
+    Route::post('/fines/{fine}/payments/verify', [CirculationController::class, 'verifyFinePayment'])
+        ->name('admin.fines.payment.verify');
+    Route::post('/fines/{fine}/payments/reject', [CirculationController::class, 'rejectFinePayment'])
+        ->name('admin.fines.payment.reject');
+    Route::get('/fine-payments/{payment}/proof', [BorrowerCirculationController::class, 'finePaymentProof'])
+        ->name('admin.fines.proof');
     Route::get('/books', [AdminBookController::class, 'index'])->name('admin.books');
     Route::get('/books/isbn/generate', [AdminBookController::class, 'generateIsbn'])->name('admin.books.isbn.generate');
     Route::get('/books/isbn', [AdminBookController::class, 'lookupIsbn'])->name('admin.books.isbn');

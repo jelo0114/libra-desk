@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import LibraLogo from '@/Components/LibraLogo.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
+import ChatWidget from '@/Components/ChatWidget.vue';
+import NotificationDetailsModal from '@/Components/NotificationDetailsModal.vue';
 import { dismissToast, useBorrowerPrototype } from '@/Stores/borrowerPrototypeStore';
 import {
     Bell,
@@ -40,6 +42,7 @@ const profileDropdownOpen = ref(false);
 const notificationDropdownOpen = ref(false);
 const logoutConfirmOpen = ref(false);
 const logoutProcessing = ref(false);
+const selectedNotification = ref(null);
 const notificationCount = computed(() =>
     props.prototypeMode ? unreadNotificationsCount.value : (page.props.unreadNotificationsCount ?? 0)
 );
@@ -121,8 +124,19 @@ const confirmLogout = () => {
 };
 
 const markAllNotificationsRead = () => router.patch(`${basePrefix.value}/notifications/read-all`, {}, { preserveScroll: true });
-const openNotification = (notification) =>
-    router.patch(`${basePrefix.value}/notifications/${notification.id}/read`, {}, { preserveScroll: true });
+const openNotification = (notification) => {
+    notificationDropdownOpen.value = false;
+    router.patch(`${basePrefix.value}/notifications/${notification.id}/read`, {}, {
+        preserveScroll: true,
+        onSuccess: () => {
+            if (notification.actionUrl) {
+                router.visit(notification.actionUrl);
+            } else {
+                selectedNotification.value = notification;
+            }
+        },
+    });
+};
 </script>
 
 <template>
@@ -173,12 +187,6 @@ const openNotification = (notification) =>
                             <span class="flex items-center gap-3">
                                 <component :is="item.icon" class="h-4 w-4 shrink-0" />
                                 <span>{{ item.name }}</span>
-                            </span>
-                            <span
-                                v-if="item.badge"
-                                class="rounded-full bg-[#D8F3DC] px-2 py-0.5 text-[11px] font-bold text-[#1B4332]"
-                            >
-                                {{ item.badge }}
                             </span>
                         </Link>
                     </div>
@@ -247,6 +255,8 @@ const openNotification = (notification) =>
                             </div>
                         </div>
 
+                        <ChatWidget />
+
                         <!-- Profile Dropdown -->
                         <div class="relative">
                             <button
@@ -308,9 +318,9 @@ const openNotification = (notification) =>
             @close="logoutConfirmOpen = false"
             @confirm="confirmLogout"
         />
-
+        <NotificationDetailsModal :notification="selectedNotification" @close="selectedNotification = null" />
         <!-- Toast Notifications -->
-        <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+        <div class="fixed bottom-20 right-5 z-50 flex max-w-sm flex-col gap-2">
             <div
                 v-for="toast in visibleToasts"
                 :key="toast.id"

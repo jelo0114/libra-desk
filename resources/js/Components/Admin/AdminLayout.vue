@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import LibraLogo from '@/Components/LibraLogo.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
+import ChatWidget from '@/Components/ChatWidget.vue';
+import NotificationDetailsModal from '@/Components/NotificationDetailsModal.vue';
 import { dismissToast, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
 import {
     Activity,
@@ -51,21 +53,13 @@ const adminUnreadCount = computed(() =>
 const compactLayout = computed(() =>
     page.props.userSettings?.accountPreferences?.compact_layout === true
 );
-const pendingRequestsCount = computed(() =>
-    page.props.summary?.pendingBorrowingRequests
-        ?? (isPrototypePage.value ? adminPrototype.pendingRequestsCount.value : 0)
-);
-const pendingReturnsCount = computed(() =>
-    page.props.summary?.pendingReturnRequests
-        ?? (isPrototypePage.value ? adminPrototype.pendingReturnsCount.value : 0)
-);
-
 const sidebarOpen = ref(false);
 const profileDropdownOpen = ref(false);
 const notificationDropdownOpen = ref(false);
 const logoutConfirmOpen = ref(false);
 const logoutProcessing = ref(false);
 const notificationPreview = computed(() => page.props.notificationsPreview ?? []);
+const selectedNotification = ref(null);
 
 const basePrefix = computed(() =>
     props.prototypeMode || page.url.startsWith('/prototype/admin_dashboard')
@@ -121,14 +115,12 @@ const navGroups = computed(() => [
                 name: 'Borrowing Requests',
                 href: `${basePrefix.value}/requests`,
                 icon: ClipboardList,
-                badge: pendingRequestsCount.value,
             },
             { name: 'Active Borrowings', href: `${basePrefix.value}/borrowings`, icon: BookCopy },
             {
                 name: 'Return Requests',
                 href: `${basePrefix.value}/returns`,
                 icon: Undo2,
-                badge: pendingReturnsCount.value,
             },
             { name: 'Overdue Books', href: `${basePrefix.value}/overdue`, icon: AlertTriangle },
             { name: 'Fines', href: `${basePrefix.value}/fines`, icon: Receipt },
@@ -188,8 +180,19 @@ const confirmLogout = () => {
 };
 
 const markAllNotificationsRead = () => router.patch(`${basePrefix.value}/notifications/read-all`, {}, { preserveScroll: true });
-const openNotification = (notification) =>
-    router.patch(`${basePrefix.value}/notifications/${notification.id}/read`, {}, { preserveScroll: true });
+const openNotification = (notification) => {
+    notificationDropdownOpen.value = false;
+    router.patch(`${basePrefix.value}/notifications/${notification.id}/read`, {}, {
+        preserveScroll: true,
+        onSuccess: () => {
+            if (notification.actionUrl) {
+                router.visit(notification.actionUrl);
+            } else {
+                selectedNotification.value = notification;
+            }
+        },
+    });
+};
 </script>
 
 <template>
@@ -199,6 +202,7 @@ const openNotification = (notification) =>
             class="fixed inset-0 z-30 bg-black/35 lg:hidden"
             @click="sidebarOpen = false"
         />
+        <NotificationDetailsModal :notification="selectedNotification" @close="selectedNotification = null" />
 
         <!-- Collapsible Sidebar -->
         <aside
@@ -239,12 +243,6 @@ const openNotification = (notification) =>
                             <span class="flex items-center gap-3">
                                 <component :is="item.icon" class="h-4 w-4 shrink-0" />
                                 <span>{{ item.name }}</span>
-                            </span>
-                            <span
-                                v-if="item.badge"
-                                class="rounded-full bg-[#D8F3DC] px-2 py-0.5 text-[11px] font-bold text-[#1B4332]"
-                            >
-                                {{ item.badge }}
                             </span>
                         </Link>
                     </div>
@@ -311,6 +309,8 @@ const openNotification = (notification) =>
                                 <p v-else class="px-4 py-6 text-center text-xs text-gray-500">You're all caught up.</p>
                             </div>
                         </div>
+
+                        <ChatWidget is-admin />
 
                         <div class="relative">
                             <button
@@ -379,9 +379,8 @@ const openNotification = (notification) =>
             @close="logoutConfirmOpen = false"
             @confirm="confirmLogout"
         />
-
         <!-- Toast Notifications -->
-        <div class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm print:hidden">
+        <div class="fixed bottom-20 right-5 z-50 flex max-w-sm flex-col gap-2 print:hidden">
             <div
                 v-for="toast in toasts"
                 :key="toast.id"

@@ -6,7 +6,10 @@ use App\Models\ActivityLog;
 use App\Models\Book;
 use App\Models\Borrowing;
 use App\Models\BorrowingRequest;
+use App\Models\Conversation;
+use App\Models\ConversationMessage;
 use App\Models\Fine;
+use App\Models\FinePayment;
 use App\Models\FineSetting;
 use App\Models\ReturnRequest;
 use App\Models\User;
@@ -173,11 +176,13 @@ class CirculationController extends Controller
         $summary = $this->viewSummary('fines_management_summary');
         $fines = Fine::query()
             ->with(['borrower:id,name,username,borrower_id', 'borrowing.book:id,title,isbn'])
+            ->with(['payments' => fn ($query) => $query->latest('submitted_at')])
             ->latest('created_at')
             ->get()
             ->map(function (Fine $fine): array {
                 $assessedAt = $fine->created_at?->timezone('Asia/Manila');
                 $paidAt = $fine->paid_at?->timezone('Asia/Manila');
+                $latestPayment = $fine->payments->first();
 
                 return [
                     'id' => (int) $fine->getKey(),
@@ -198,6 +203,16 @@ class CirculationController extends Controller
                     'paidDate' => $paidAt?->format('Y-m-d'),
                     'paidTime' => $paidAt?->format('H:i:s'),
                     'paidTo' => $fine->paid_to,
+                    'latestPayment' => $latestPayment ? [
+                        'id' => (int) $latestPayment->id,
+                        'method' => $latestPayment->payment_method,
+                        'status' => $latestPayment->status,
+                        'referenceNumber' => $latestPayment->reference_number,
+                        'submittedAt' => $latestPayment->submitted_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+                        'verifiedAt' => $latestPayment->verified_at?->timezone('Asia/Manila')->format('Y-m-d h:i A'),
+                        'rejectionReason' => $latestPayment->rejection_reason,
+                        'proofUrl' => $latestPayment->proof_path ? route('admin.fines.proof', $latestPayment->getKey()) : null,
+                    ] : null,
                 ];
             })
             ->all();
@@ -727,6 +742,119 @@ class CirculationController extends Controller
         }, 3);
 
         return redirect()->route('admin.returns', [], 303)->with('status', 'Return request rejected; the borrowing remains active.');
+    }
+
+    public function verifyFinePayment(Request $request, Fine $fine, NotificationService $notifications): RedirectResponse
+    {
+        $admin = $request->user();
+        if (! $admin->isAdmin()) {
+            abort(403);
+        }
+
+        DB::transaction(function () use ($request, $fine, $admin, $notifications): void {
+            $lockedFine = Fine::query()->lockForUpdate()->findOrFail($fine->getKey());
+            $payment = FinePayment::query()
+                ->where('fine_id', $lockedFine->getKey())
+                ->where('status', 'Pending Verification')
+                ->lockForUpdate()
+                ->latest('submitted_at')
+                ->firstOrFail();
+
+            $payment->update([
+                'status' => 'Paid',
+                'verified_at' => now(),
+                'verified_by' => $admin->getKey(),
+                'rejection_reason' => null,
+            ]);
+            $lockedFine->update([
+                'status' => 'Paid',
+                'paid_at' => now(),
+                'paid_to' => $admin->getKey(),
+            ]);
+
+            $conversation = Conversation::query()->firstOrCreate(
+                ['borrower_id' => $lockedFine->borrower_id, 'fine_id' => null],
+                ['subject' => 'Message to Library']
+            );
+            ConversationMessage::query()->create([
+                'conversation_id' => $conversation->getKey(),
+                'sender_id' => $admin->getKey(),
+                'message' => 'Your payment for Fine #'.$lockedFine->getKey().' has been verified and marked as paid.',
+            ]);
+
+            $borrower = User::query()->findOrFail($lockedFine->borrower_id);
+            $notifications->send(
+                $borrower,
+                'fines',
+                'Fine payment verified',
+                'Your payment of PHP '.number_format((float) $lockedFine->amount, 2).' for Fine #'.$lockedFine->getKey().' has been verified.',
+                'fine-payment-verified-'.$payment->getKey(),
+            );
+            $this->logActivity(
+                $request,
+                'Fine payment verified',
+                'Verified '.$payment->payment_method.' payment #'.$payment->getKey().' for fine #'.$lockedFine->getKey().'.',
+                ['category' => 'Fine Payment']
+            );
+        }, 3);
+
+        return redirect()->route('admin.fines', [], 303)->with('status', 'Payment verified and fine marked as paid.');
+    }
+
+    public function rejectFinePayment(Request $request, Fine $fine, NotificationService $notifications): RedirectResponse
+    {
+        $validated = $request->validate([
+            'rejection_reason' => ['required', 'string', 'min:3', 'max:1000'],
+        ]);
+        $admin = $request->user();
+        if (! $admin->isAdmin()) {
+            abort(403);
+        }
+
+        DB::transaction(function () use ($request, $fine, $validated, $admin, $notifications): void {
+            $lockedFine = Fine::query()->lockForUpdate()->findOrFail($fine->getKey());
+            $payment = FinePayment::query()
+                ->where('fine_id', $lockedFine->getKey())
+                ->where('status', 'Pending Verification')
+                ->lockForUpdate()
+                ->latest('submitted_at')
+                ->firstOrFail();
+
+            $payment->update([
+                'status' => 'Rejected',
+                'rejection_reason' => trim($validated['rejection_reason']),
+                'verified_at' => now(),
+                'verified_by' => $admin->getKey(),
+            ]);
+            $lockedFine->update(['status' => 'Rejected']);
+
+            $conversation = Conversation::query()->firstOrCreate(
+                ['borrower_id' => $lockedFine->borrower_id, 'fine_id' => null],
+                ['subject' => 'Message to Library']
+            );
+            ConversationMessage::query()->create([
+                'conversation_id' => $conversation->getKey(),
+                'sender_id' => $admin->getKey(),
+                'message' => 'Your payment for Fine #'.$lockedFine->getKey().' was rejected. Reason: '.$payment->rejection_reason,
+            ]);
+
+            $borrower = User::query()->findOrFail($lockedFine->borrower_id);
+            $notifications->send(
+                $borrower,
+                'fines',
+                'Fine payment rejected',
+                'Your payment for Fine #'.$lockedFine->getKey().' was rejected. Reason: '.$payment->rejection_reason,
+                'fine-payment-rejected-'.$payment->getKey(),
+            );
+            $this->logActivity(
+                $request,
+                'Fine payment rejected',
+                'Rejected payment #'.$payment->getKey().' for fine #'.$lockedFine->getKey().'. Reason: '.$payment->rejection_reason,
+                ['category' => 'Fine Payment']
+            );
+        }, 3);
+
+        return redirect()->route('admin.fines', [], 303)->with('status', 'Payment rejected and the borrower notified.');
     }
 
     public function recordPayment(Request $request, Fine $fine, NotificationService $notifications): RedirectResponse

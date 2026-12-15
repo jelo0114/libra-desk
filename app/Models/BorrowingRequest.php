@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'reviewed_by',
     'reviewed_at',
     'released_at',
+    'requested_borrowing_date',
 ])]
 class BorrowingRequest extends Model
 {
@@ -26,6 +27,7 @@ class BorrowingRequest extends Model
             'request_date' => 'datetime',
             'reviewed_at' => 'datetime',
             'released_at' => 'datetime',
+            'requested_borrowing_date' => 'date',
         ];
     }
 

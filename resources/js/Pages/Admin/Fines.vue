@@ -21,6 +21,36 @@ const typeFilter = ref('All');
 const payTarget = ref(null);
 const paymentError = ref('');
 const processing = ref(false);
+const verificationTarget = ref(null);
+const rejectionTarget = ref(null);
+const rejectionReason = ref('');
+
+const verifyPayment = () => {
+    if (!verificationTarget.value) return;
+    processing.value = true;
+    paymentError.value = '';
+    router.post(`/admin_dashboard/fines/${verificationTarget.value.id}/payments/verify`, {}, {
+        preserveScroll: true,
+        onSuccess: () => { verificationTarget.value = null; },
+        onError: (errors) => { paymentError.value = Object.values(errors)[0] || 'Unable to verify payment.'; },
+        onFinish: () => { processing.value = false; },
+    });
+};
+
+const rejectPayment = () => {
+    if (!rejectionTarget.value || !rejectionReason.value.trim()) {
+        paymentError.value = 'A rejection reason is required.';
+        return;
+    }
+    processing.value = true;
+    paymentError.value = '';
+    router.post(`/admin_dashboard/fines/${rejectionTarget.value.id}/payments/reject`, { rejection_reason: rejectionReason.value }, {
+        preserveScroll: true,
+        onSuccess: () => { rejectionTarget.value = null; rejectionReason.value = ''; },
+        onError: (errors) => { paymentError.value = Object.values(errors)[0] || 'Unable to reject payment.'; },
+        onFinish: () => { processing.value = false; },
+    });
+};
 
 const filteredFines = computed(() => {
     const query = search.value.trim().toLowerCase();
@@ -101,6 +131,8 @@ useInertiaPolling(['summary', 'fines'], {
                 <select v-model="statusFilter" aria-label="Filter by payment status" class="rounded-xl border border-stone-200 px-3 py-2 text-sm">
                     <option value="All">All Statuses</option>
                     <option value="Unpaid">Unpaid</option>
+                    <option value="Pending Verification">Pending Verification</option>
+                    <option value="Rejected">Rejected</option>
                     <option value="Paid">Paid</option>
                     <option value="Waived">Waived</option>
                 </select>
@@ -155,6 +187,11 @@ useInertiaPolling(['summary', 'fines'], {
                                 >
                                     Record Payment
                                 </button>
+                                <div v-else-if="fine.status === 'Pending Verification'" class="flex justify-end gap-2">
+                                    <a v-if="fine.latestPayment?.proofUrl" :href="fine.latestPayment.proofUrl" target="_blank" class="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50">View Proof</a>
+                                    <button type="button" @click="verificationTarget = fine" class="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white">Verify</button>
+                                    <button type="button" @click="rejectionTarget = fine; rejectionReason = ''" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700">Reject</button>
+                                </div>
                             </td>
                         </tr>
                     </tbody>
@@ -174,5 +211,27 @@ useInertiaPolling(['summary', 'fines'], {
             @close="payTarget = null"
             @confirm="recordPayment"
         />
+        <ConfirmModal
+            :open="!!verificationTarget"
+            title="Verify fine payment?"
+            :record-name="verificationTarget?.fineId"
+            :description="`Confirm ${formatPeso(verificationTarget?.amount)} via ${verificationTarget?.latestPayment?.method || 'payment'} and mark this fine as Paid?`"
+            confirm-label="Verify Payment"
+            variant="success"
+            :loading="processing"
+            :error="paymentError"
+            @close="verificationTarget = null"
+            @confirm="verifyPayment"
+        />
+        <div v-if="rejectionTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4" role="dialog" aria-modal="true">
+            <div class="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+                <h2 class="font-serif text-lg font-semibold text-[#0F172A]">Reject payment</h2>
+                <p class="mt-1 text-xs text-gray-500">{{ rejectionTarget.fineId }} · {{ formatPeso(rejectionTarget.amount) }}</p>
+                <label class="mt-4 block text-xs font-semibold">Rejection reason *</label>
+                <textarea v-model="rejectionReason" rows="4" required maxlength="1000" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" placeholder="Explain why this payment proof is rejected"></textarea>
+                <p v-if="paymentError" class="mt-2 text-xs text-red-600">{{ paymentError }}</p>
+                <div class="mt-4 flex justify-end gap-2"><button type="button" @click="rejectionTarget = null" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold">Cancel</button><button type="button" :disabled="processing" @click="rejectPayment" class="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white">Reject Payment</button></div>
+            </div>
+        </div>
     </AdminLayout>
 </template>

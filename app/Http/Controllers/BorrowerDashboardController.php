@@ -9,7 +9,6 @@ use App\Models\Fine;
 use App\Models\ReturnRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -153,7 +152,15 @@ class BorrowerDashboardController extends Controller
             return null;
         }
 
-        if (filter_var($path, FILTER_VALIDATE_URL) || str_starts_with($path, '/')) {
+        if (filter_var($path, FILTER_VALIDATE_URL)) {
+            $parts = parse_url($path);
+            if (! in_array(strtolower($parts['host'] ?? ''), ['localhost', '127.0.0.1', '0.0.0.0'], true)) {
+                return $path;
+            }
+            $path = $parts['path'] ?? '';
+        }
+
+        if (str_starts_with($path, '/')) {
             return $path;
         }
 
@@ -161,6 +168,6 @@ class BorrowerDashboardController extends Controller
             $path = substr($path, strlen('storage/'));
         }
 
-        return Storage::disk('public')->url($path);
+        return '/storage/'.ltrim($path, '/');
     }
 }

@@ -83,7 +83,7 @@ useInertiaPolling(['requests'], { enabled: () => !isCancelling.value });
                             <td class="px-5 py-3.5 text-xs text-gray-500">{{ item.requestDate }}</td>
                             <td class="px-5 py-3.5"><StatusBadge :status="item.status" /></td>
                             <td class="space-x-2 px-5 py-3.5 text-right">
-                                <button type="button" @click="detailItem = item" class="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-semibold hover:bg-stone-50">Details</button>
+                                <button type="button" @click="detailItem = item" class="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-semibold hover:bg-stone-50">View Details</button>
                                 <button v-if="['Pending', 'Approved'].includes(item.status)" type="button" @click="cancelTarget = item; requestError = ''" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100">Cancel</button>
                             </td>
                         </tr>
@@ -92,14 +92,32 @@ useInertiaPolling(['requests'], { enabled: () => !isCancelling.value });
             </div>
         </div>
 
-        <ConfirmModal
-            :open="!!detailItem"
-            :title="`Request ${detailItem?.requestId}`"
-            :message="`${detailItem?.bookTitle} — Status: ${detailItem?.status}.${detailItem?.notes ? ` Notes: ${detailItem.notes}.` : ''}${detailItem?.rejectionReason ? ` Rejection reason: ${detailItem.rejectionReason}` : ''}`"
-            confirm-label="Close"
-            @close="detailItem = null"
-            @confirm="detailItem = null"
-        />
+        <div v-if="detailItem" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4" role="dialog" aria-modal="true" @click.self="detailItem = null">
+            <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
+                <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                    <div><p class="text-xs font-semibold text-[#2563EB]">{{ detailItem.requestId }}</p><h2 class="mt-1 font-serif text-lg font-semibold text-[#0F172A]">Borrowing Request Details</h2></div>
+                    <button type="button" @click="detailItem = null" class="rounded-lg p-2 text-gray-400 hover:bg-slate-100" aria-label="Close details">×</button>
+                </div>
+                <div class="grid grid-cols-1 gap-5 p-5 sm:grid-cols-[150px_1fr]">
+                    <img v-if="detailItem.coverImageUrl" :src="detailItem.coverImageUrl" alt="" class="h-52 w-full rounded-xl object-cover" />
+                    <div v-else class="flex h-52 items-center justify-center rounded-xl bg-slate-100 text-xs font-semibold text-slate-400">No Cover</div>
+                    <div class="space-y-3">
+                        <div><h3 class="text-xl font-bold text-[#0F172A]">{{ detailItem.bookTitle }}</h3><p class="text-sm text-gray-500">{{ detailItem.bookAuthor || 'Unknown author' }}</p></div>
+                        <StatusBadge :status="detailItem.status" />
+                        <dl class="grid grid-cols-2 gap-3 text-xs">
+                            <div><dt class="text-gray-500">ISBN</dt><dd class="font-mono font-semibold">{{ detailItem.bookIsbn || '—' }}</dd></div>
+                            <div><dt class="text-gray-500">Category</dt><dd class="font-semibold">{{ detailItem.bookCategory || '—' }}</dd></div>
+                            <div><dt class="text-gray-500">Request Date</dt><dd class="font-semibold">{{ detailItem.requestDate || '—' }}</dd></div>
+                            <div><dt class="text-gray-500">Requested Borrowing Date</dt><dd class="font-semibold">{{ detailItem.requestedBorrowingDate || 'Not specified' }}</dd></div>
+                        </dl>
+                    </div>
+                </div>
+                <div class="space-y-3 border-t border-slate-100 px-5 py-4 text-sm">
+                    <div><p class="text-xs font-semibold text-gray-500">Additional Information</p><p class="mt-1 text-sm text-[#1F2937]">{{ detailItem.notes || 'No additional information.' }}</p></div>
+                    <div v-if="detailItem.rejectionReason" class="rounded-xl border border-red-200 bg-red-50 p-3"><p class="text-xs font-semibold text-red-700">Rejection Reason</p><p class="mt-1 text-sm text-red-700">{{ detailItem.rejectionReason }}</p></div>
+                </div>
+            </div>
+        </div>
         <ConfirmModal
             :open="!!cancelTarget"
             title="Cancel borrowing request?"

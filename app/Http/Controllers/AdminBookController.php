@@ -422,7 +422,11 @@ class AdminBookController extends Controller
         }
 
         if (filter_var($path, FILTER_VALIDATE_URL)) {
-            return $path;
+            $parts = parse_url($path);
+            if (! in_array(strtolower($parts['host'] ?? ''), ['localhost', '127.0.0.1', '0.0.0.0'], true)) {
+                return $path;
+            }
+            $path = $parts['path'] ?? '';
         }
 
         if (str_starts_with($path, '/')) {
@@ -433,7 +437,7 @@ class AdminBookController extends Controller
             $path = substr($path, strlen('storage/'));
         }
 
-        return Storage::disk('public')->url($path);
+        return '/storage/'.ltrim($path, '/');
     }
 
     private function isManagedCover(?string $path): bool
