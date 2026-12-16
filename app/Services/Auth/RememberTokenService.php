@@ -36,7 +36,7 @@ class RememberTokenService
                 minutes: self::DAYS * 24 * 60,
                 path: '/',
                 domain: null,
-                secure: $request->isSecure(),
+                secure: (bool) config('session.secure'),
                 httpOnly: true,
                 raw: false,
                 sameSite: 'lax',
@@ -58,7 +58,7 @@ class RememberTokenService
                 minutes: self::DAYS * 24 * 60,
                 path: '/',
                 domain: null,
-                secure: $request->isSecure(),
+                secure: (bool) config('session.secure'),
                 httpOnly: true,
                 raw: false,
                 sameSite: 'lax',
@@ -78,9 +78,16 @@ class RememberTokenService
             return null;
         }
 
+        $username = (string) $data['username'];
+        if (! User::query()->where('username', $username)->exists()) {
+            $this->forgetAccountOnDevice();
+
+            return null;
+        }
+
         return [
-            'name' => (string) ($data['name'] ?? $data['username']),
-            'username' => (string) $data['username'],
+            'name' => (string) ($data['name'] ?? $username),
+            'username' => $username,
         ];
     }
 

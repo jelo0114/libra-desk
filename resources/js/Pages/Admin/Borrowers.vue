@@ -10,9 +10,13 @@ import {
     AlertTriangle,
     BookOpen,
     CalendarDays,
+    Check,
+    Copy,
     Eye,
+    KeyRound,
     Pencil,
     Search,
+    Trash2,
     UserCheck,
     Users,
     UserX,
@@ -34,12 +38,22 @@ const viewBorrower = ref(null);
 const editBorrower = ref(null);
 const editConfirmOpen = ref(false);
 const statusConfirmTarget = ref(null);
+const resetPasswordTarget = ref(null);
+const deleteAccountTarget = ref(null);
+const deleteAssessment = ref(null);
 const detailsLoading = ref(false);
+const deleteEligibilityLoading = ref(false);
+const deleteEligibilityError = ref('');
+const deleteAccountError = ref('');
 const detailsError = ref('');
 const editError = ref('');
 const actionError = ref('');
 const editProcessing = ref(false);
 const statusProcessingId = ref(null);
+const resetPasswordProcessing = ref(false);
+const deleteAccountProcessing = ref(false);
+const passwordResetSuccess = ref(null);
+const passwordCopyMessage = ref('');
 const editForm = reactive({ name: '', username: '', phone: '' });
 const currencyFormatter = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 
@@ -181,6 +195,127 @@ const confirmChangeStatus = () => {
     });
 };
 
+const confirmResetPassword = () => {
+    if (!resetPasswordTarget.value || resetPasswordProcessing.value) return;
+
+    resetPasswordProcessing.value = true;
+    router.post(`/admin_dashboard/borrowers/${resetPasswordTarget.value.userId}/reset-password`, {}, {
+        preserveScroll: true,
+        onSuccess: (responsePage) => {
+            resetPasswordTarget.value = null;
+            passwordResetSuccess.value = responsePage.props.flash?.passwordReset ?? null;
+            passwordCopyMessage.value = '';
+        },
+        onError: (errors) => {
+            actionError.value = firstError(errors, 'Unable to reset borrower password.');
+        },
+        onFinish: () => {
+            resetPasswordProcessing.value = false;
+        },
+    });
+};
+
+const openDeleteAccount = async (borrower) => {
+    if (deleteAccountProcessing.value) return;
+
+    deleteAccountTarget.value = borrower;
+    deleteAssessment.value = null;
+    deleteEligibilityError.value = '';
+    deleteAccountError.value = '';
+    deleteEligibilityLoading.value = true;
+
+    try {
+        const response = await fetch(`/admin_dashboard/borrowers/${borrower.userId}/deletion-eligibility`, {
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        });
+
+        if (!response.ok) {
+            throw new Error('Unable to check whether this borrower can be deleted.');
+        }
+
+        deleteAssessment.value = await response.json();
+    } catch (error) {
+        deleteEligibilityError.value = error instanceof Error
+            ? error.message
+            : 'Unable to check whether this borrower can be deleted.';
+    } finally {
+        deleteEligibilityLoading.value = false;
+    }
+};
+
+const closeDeleteAccount = (force = false) => {
+    if (deleteAccountProcessing.value && !force) return;
+
+    deleteAccountTarget.value = null;
+    deleteAssessment.value = null;
+    deleteEligibilityError.value = '';
+    deleteAccountError.value = '';
+};
+
+const confirmDeleteAccount = () => {
+    if (
+        !deleteAccountTarget.value
+        || !deleteAssessment.value?.canDelete
+        || deleteEligibilityLoading.value
+        || deleteAccountProcessing.value
+    ) return;
+
+    deleteAccountProcessing.value = true;
+    router.delete(`/admin_dashboard/borrowers/${deleteAccountTarget.value.userId}`, {
+        preserveScroll: true,
+        onSuccess: () => {
+            closeDeleteAccount(true);
+        },
+        onError: (errors) => {
+            deleteAccountError.value = firstError(errors, 'Unable to delete this borrower account.');
+        },
+        onFinish: () => {
+            deleteAccountProcessing.value = false;
+        },
+    });
+};
+
+const copyDefaultPassword = async () => {
+    if (!passwordResetSuccess.value) return;
+
+    try {
+        const password = passwordResetSuccess.value.defaultPassword;
+
+        if (navigator.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(password);
+                passwordCopyMessage.value = 'Copied!';
+                return;
+            } catch {
+                // Fall through to the legacy copy method for restricted contexts.
+            }
+        }
+
+        const passwordField = document.getElementById('reset-default-password');
+        if (!(passwordField instanceof HTMLInputElement)) {
+            throw new Error('Password field is unavailable.');
+        }
+
+        passwordField.focus();
+        passwordField.select();
+        passwordField.setSelectionRange(0, passwordField.value.length);
+        const copied = document.execCommand('copy');
+        passwordField.blur();
+
+        if (!copied) {
+            throw new Error('The browser rejected the copy command.');
+        }
+
+        passwordCopyMessage.value = 'Copied!';
+    } catch {
+        passwordCopyMessage.value = 'Unable to copy the password. Please copy it manually.';
+    }
+};
+
 let pollingTimer = null;
 let refreshInProgress = false;
 
@@ -191,6 +326,8 @@ const refreshVisibleData = () => {
         || detailsLoading.value
         || editProcessing.value
         || statusProcessingId.value !== null
+        || deleteAccountProcessing.value
+        || deleteEligibilityLoading.value
     ) return;
 
     refreshInProgress = true;
@@ -359,6 +496,26 @@ onBeforeUnmount(() => {
                                     >
                                         <UserX v-if="borrower.status === 'Active'" class="h-4 w-4" />
                                         <UserCheck v-else class="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        :aria-label="`Reset Password for ${borrower.name}`"
+                                        title="Reset Password"
+                                        :disabled="resetPasswordProcessing || deleteAccountProcessing || statusProcessingId !== null"
+                                        @click="resetPasswordTarget = borrower; actionError = ''"
+                                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 text-amber-700 transition hover:border-amber-300 hover:bg-amber-50 disabled:cursor-wait disabled:opacity-50"
+                                    >
+                                        <KeyRound aria-hidden="true" class="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        :aria-label="`Delete Account for ${borrower.name}`"
+                                        title="Delete Account"
+                                        :disabled="deleteAccountProcessing || resetPasswordProcessing || statusProcessingId !== null"
+                                        @click="openDeleteAccount(borrower)"
+                                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 text-red-700 transition hover:border-red-300 hover:bg-red-50 disabled:cursor-wait disabled:opacity-50"
+                                    >
+                                        <Trash2 aria-hidden="true" class="h-4 w-4" />
                                     </button>
                                 </div>
                             </td>
@@ -550,5 +707,125 @@ onBeforeUnmount(() => {
             @close="statusConfirmTarget = null"
             @confirm="confirmChangeStatus"
         />
+        <ConfirmModal
+            :open="!!resetPasswordTarget"
+            title="Reset borrower password?"
+            :record-name="resetPasswordTarget ? `${resetPasswordTarget.name} (@${resetPasswordTarget.username})` : ''"
+            description="Are you sure you want to reset this borrower's password?"
+            confirm-label="Reset Password"
+            variant="warning"
+            :loading="resetPasswordProcessing"
+            :error="actionError"
+            @close="resetPasswordTarget = null"
+            @confirm="confirmResetPassword"
+        />
+        <ConfirmModal
+            :open="!!deleteAccountTarget"
+            title="Delete borrower account?"
+            :record-name="deleteAccountTarget ? `${deleteAccountTarget.name} (@${deleteAccountTarget.username})` : ''"
+            description="Pending requests and reservations will be cancelled. Borrowing and payment history will be retained."
+            confirm-label="Delete Account"
+            variant="destructive"
+            :loading="deleteAccountProcessing"
+            :confirm-disabled="deleteEligibilityLoading || !!deleteEligibilityError || !deleteAssessment?.canDelete"
+            :error="deleteAccountError"
+            @close="closeDeleteAccount"
+            @confirm="confirmDeleteAccount"
+        >
+            <template #default>
+                <p v-if="deleteEligibilityLoading" role="status" class="text-sm text-gray-600">
+                    Checking the borrower's account...
+                </p>
+                <p v-else-if="deleteEligibilityError" role="alert" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+                    {{ deleteEligibilityError }}
+                </p>
+                <div v-else-if="deleteAssessment" class="space-y-3 text-sm">
+                    <div v-if="deleteAssessment.unreturnedBooks.length" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800">
+                        <p class="font-semibold">This account can't be deleted because the borrower has unreturned books:</p>
+                        <ul class="mt-2 list-disc space-y-1 pl-5">
+                            <li v-for="(book, index) in deleteAssessment.unreturnedBooks" :key="`${book.title}-${index}`">
+                                {{ book.title }} — due {{ book.dueDate || 'date not recorded' }}
+                            </li>
+                        </ul>
+                    </div>
+                    <p v-if="deleteAssessment.unpaidFineCount" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800">
+                        This account can't be deleted because the borrower has unpaid fines.
+                        Outstanding amount: <strong>{{ formatPeso(deleteAssessment.unpaidFineAmount) }}</strong>.
+                    </p>
+                    <p v-if="deleteAssessment.canDelete" class="rounded-lg bg-[#F8F5EE] p-3 text-gray-700">
+                        This account can be deleted. The borrower will be signed out of all devices.
+                    </p>
+                </div>
+            </template>
+        </ConfirmModal>
+        <div
+            v-if="passwordResetSuccess"
+            class="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+            @click.self="passwordResetSuccess = null"
+            @keydown.esc.stop.prevent="passwordResetSuccess = null"
+        >
+            <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="password-reset-success-title"
+                class="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl sm:p-6"
+            >
+                <div class="flex items-start gap-3">
+                    <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D8F3DC] text-[#1B4332]">
+                        <Check class="h-5 w-5" />
+                    </span>
+                    <div>
+                        <h2 id="password-reset-success-title" class="text-lg font-semibold text-[#1F2937]">
+                            Password reset successful
+                        </h2>
+                        <p class="mt-1 text-sm text-gray-600">
+                            Share these sign-in details with the borrower.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="mt-5 space-y-4">
+                    <div>
+                        <p class="text-xs font-medium text-gray-500">Username</p>
+                        <p class="mt-1 text-sm font-semibold text-[#1F2937]">{{ passwordResetSuccess.username }}</p>
+                    </div>
+                    <div>
+                        <label for="reset-default-password" class="text-xs font-medium text-gray-500">Default password</label>
+                        <div class="mt-1 flex gap-2">
+                            <input
+                                id="reset-default-password"
+                                :value="passwordResetSuccess.defaultPassword"
+                                readonly
+                                class="min-w-0 flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-mono text-[#1F2937]"
+                            />
+                            <button
+                                type="button"
+                                @click="copyDefaultPassword"
+                                class="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-[#1B4332] hover:bg-stone-50"
+                            >
+                                <Copy class="h-4 w-4" />
+                                Copy
+                            </button>
+                        </div>
+                        <p v-if="passwordCopyMessage" role="status" class="mt-1.5 text-xs text-gray-600">
+                            {{ passwordCopyMessage }}
+                        </p>
+                    </div>
+                    <p class="rounded-xl bg-[#F8F5EE] px-3 py-2.5 text-sm leading-relaxed text-gray-700">
+                        Tell the borrower to log in with this password and create a new password.
+                    </p>
+                </div>
+
+                <div class="mt-6 flex justify-end">
+                    <button
+                        type="button"
+                        @click="passwordResetSuccess = null"
+                        class="rounded-xl bg-[#1B4332] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#40916C]"
+                    >
+                        Done
+                    </button>
+                </div>
+            </section>
+        </div>
     </AdminLayout>
 </template>

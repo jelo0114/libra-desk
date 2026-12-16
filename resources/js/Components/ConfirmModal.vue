@@ -17,6 +17,7 @@ const props = defineProps({
     },
     danger: { type: Boolean, default: false },
     loading: { type: Boolean, default: false },
+    confirmDisabled: { type: Boolean, default: false },
     error: { type: String, default: '' },
 });
 
@@ -139,6 +140,10 @@ watch(() => props.open, async (isOpen) => {
                         </button>
                     </div>
 
+                    <div v-if="$slots.default" class="mt-4">
+                        <slot />
+                    </div>
+
                     <p v-if="error" role="alert" class="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                         {{ error }}
                     </p>
@@ -155,7 +160,7 @@ watch(() => props.open, async (isOpen) => {
                         </button>
                         <button
                             type="button"
-                            :disabled="loading"
+                            :disabled="loading || confirmDisabled"
                             :class="[
                                 'inline-flex items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60',
                                 confirmClasses,

@@ -15,6 +15,12 @@ class AdminBorrowerEmailTest extends TestCase
     {
         parent::setUp();
 
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.database' => ':memory:',
+        ]);
+        DB::purge('sqlite');
+
         Schema::create('users', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
@@ -29,7 +35,14 @@ class AdminBorrowerEmailTest extends TestCase
             $table->string('phone')->nullable();
             $table->string('profile_photo_path')->nullable();
             $table->text('address')->nullable();
+            $table->softDeletes();
             $table->timestamps();
+        });
+        Schema::create('borrowings', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('borrower_id');
+            $table->date('due_date')->nullable();
+            $table->timestamp('returned_date')->nullable();
         });
         Schema::create('user_settings', function (Blueprint $table): void {
             $table->unsignedBigInteger('user_id')->primary();
@@ -86,6 +99,40 @@ class AdminBorrowerEmailTest extends TestCase
                 ->component('Admin/Borrowers')
                 ->has('borrowers', 1)
                 ->where('borrowers.0.email', 'reader@example.test')
+            );
+    }
+
+    public function test_soft_deleted_borrowers_are_excluded_from_the_list_and_totals(): void
+    {
+        $this->createBorrowerListViews();
+        $activeBorrower = User::factory()->create(['name' => 'Active borrower']);
+        $deletedBorrower = User::factory()->create(['name' => 'Deleted borrower']);
+        $deletedBorrower->delete();
+        $admin = User::factory()->admin()->create();
+
+        foreach ([$activeBorrower, $deletedBorrower] as $borrower) {
+            DB::table('borrower_management_list')->insert([
+                'id' => $borrower->getKey(),
+                'borrowerId' => $borrower->borrower_id,
+                'fullName' => $borrower->name,
+                'username' => $borrower->username,
+                'contact' => null,
+                'registeredDate' => $borrower->created_at,
+                'activeBorrowings' => 0,
+                'overdueBooks' => 0,
+                'fines' => 0,
+                'status' => 'Active',
+            ]);
+        }
+
+        $this->actingAs($admin)
+            ->get(route('admin.borrowers'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('borrowers', 1)
+                ->where('borrowers.0.name', 'Active borrower')
+                ->where('summary.total', 1)
+                ->where('summary.active', 1)
             );
     }
 

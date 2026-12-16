@@ -84,6 +84,7 @@ class HandleInertiaRequests extends Middleware
             ] : null,
             'flash' => [
                 'status' => fn () => $request->session()->get('status'),
+                'passwordReset' => fn () => $request->session()->get('passwordReset'),
                 'rememberedLogin' => fn () => $request->session()->get('auth.remembered_login'),
             ],
         ];

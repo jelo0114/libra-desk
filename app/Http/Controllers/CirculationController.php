@@ -13,6 +13,7 @@ use App\Models\ReturnRequest;
 use App\Models\ReturnRequestImage;
 use App\Models\User;
 use App\Models\UserSetting;
+use App\Services\AccountDeletionService;
 use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -993,9 +994,12 @@ class CirculationController extends Controller
         ]);
     }
 
-    public function borrowerSettings(Request $request): Response
+    public function borrowerSettings(Request $request, AccountDeletionService $deletion): Response
     {
-        return Inertia::render('Borrower/Settings', $this->accountSettingsProps($request->user(), $request));
+        return Inertia::render('Borrower/Settings', [
+            ...$this->accountSettingsProps($request->user(), $request),
+            'deletionAssessment' => $deletion->assessment($request->user()),
+        ]);
     }
 
     public function updateSettings(Request $request): RedirectResponse

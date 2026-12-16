@@ -40,6 +40,7 @@ class ReturnRequestEvidenceTest extends TestCase
             $table->string('status')->default('Active');
             $table->string('borrower_id')->nullable();
             $table->string('remember_token')->nullable();
+            $table->softDeletes();
             $table->timestamps();
         });
         Schema::connection('return_evidence_test')->create('books', function (Blueprint $table): void {

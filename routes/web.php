@@ -93,6 +93,10 @@ Route::middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])-
     Route::post('/settings/sessions/logout-all', [AccountController::class, 'logoutAllSessions'])->name('borrower.settings.sessions.logout-all');
 });
 
+Route::delete('/borrower_dashboard/account', [AccountController::class, 'destroy'])
+    ->middleware(['auth', 'role:'.User::ROLE_BORROWER])
+    ->name('borrower.account.destroy');
+
 Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')->group(function (): void {
     Route::get('/', AdminDashboardController::class)->name('admin.dashboard.legacy');
     Route::post('/requests/{borrowingRequest}/approve', [CirculationController::class, 'approveRequest'])
@@ -130,6 +134,9 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::put('/borrowers/{user}', [AdminBorrowerController::class, 'update'])->name('admin.borrowers.update');
     Route::patch('/borrowers/{user}/status', [AdminBorrowerController::class, 'updateStatus'])->name('admin.borrowers.status');
     Route::post('/borrowers/{user}/reset-password', [AdminBorrowerController::class, 'resetPassword'])->name('admin.borrowers.reset-password');
+    Route::get('/borrowers/{user}/deletion-eligibility', [AdminBorrowerController::class, 'deletionEligibility'])
+        ->name('admin.borrowers.deletion-eligibility');
+    Route::delete('/borrowers/{user}', [AdminBorrowerController::class, 'destroy'])->name('admin.borrowers.destroy');
     Route::get('/requests', [CirculationController::class, 'borrowingRequests'])->name('admin.requests');
     Route::get('/borrowings', [CirculationController::class, 'activeBorrowings'])->name('admin.borrowings');
     Route::get('/returns', [CirculationController::class, 'returnRequests'])->name('admin.returns');

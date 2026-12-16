@@ -8,12 +8,14 @@ import ToggleSwitch from '@/Components/ToggleSwitch.vue';
 
 const props = defineProps({
     notificationPreferences: { type: Object, required: true },
+    deletionAssessment: { type: Object, required: true },
 });
 
 const page = usePage();
 const activeSection = ref('password');
 const passwordConfirmOpen = ref(false);
 const notificationResetConfirmOpen = ref(false);
+const deleteConfirmOpen = ref(false);
 const sections = [
     { key: 'password', label: 'Change Password' },
     { key: 'notifications', label: 'Notification Preferences' },
@@ -37,6 +39,10 @@ const notifications = useForm({
     ),
 });
 const resetNotificationsForm = useForm({});
+const deleteAccountForm = useForm({ current_password: '' });
+const currencyFormatter = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
+
+const formatPeso = (amount) => currencyFormatter.format(Number(amount) || 0);
 
 const savePassword = () => { passwordConfirmOpen.value = true; };
 const confirmSavePassword = () => password.put('/borrower_dashboard/password', {
@@ -66,6 +72,30 @@ const confirmResetNotifications = () => {
                 Object.keys(notificationLabels).map((key) => [key, true]),
             );
             notifications.defaults();
+        },
+    });
+};
+const openDeleteConfirm = () => {
+    if (!props.deletionAssessment.canDelete) return;
+
+    deleteAccountForm.reset();
+    deleteAccountForm.clearErrors();
+    deleteConfirmOpen.value = true;
+};
+const cancelDeleteConfirm = () => {
+    if (deleteAccountForm.processing) return;
+
+    deleteConfirmOpen.value = false;
+    deleteAccountForm.reset();
+    deleteAccountForm.clearErrors();
+};
+const confirmDeleteAccount = () => {
+    if (!props.deletionAssessment.canDelete || deleteAccountForm.processing) return;
+
+    deleteAccountForm.delete('/borrower_dashboard/account', {
+        preserveScroll: true,
+        onSuccess: () => {
+            deleteConfirmOpen.value = false;
         },
     });
 };
@@ -172,6 +202,43 @@ const confirmResetNotifications = () => {
                     </form>
                 </section>
             </div>
+
+            <section aria-labelledby="delete-account-heading" class="rounded-2xl border border-red-200 bg-white p-5 sm:p-6">
+                <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                    <div class="max-w-2xl">
+                        <h2 id="delete-account-heading" class="text-lg font-semibold text-red-800">Delete Account</h2>
+                        <p class="mt-1 text-sm leading-relaxed text-gray-600">
+                            Deleting your account removes your sign-in access. Your borrowing and payment history will be retained.
+                        </p>
+                        <div
+                            v-if="deletionAssessment.unreturnedBooks.length || deletionAssessment.unpaidFineCount"
+                            role="alert"
+                            class="mt-4 space-y-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
+                        >
+                            <div v-if="deletionAssessment.unreturnedBooks.length">
+                                <p class="font-semibold">You can't delete your account because you still have unreturned books, including:</p>
+                                <ul class="mt-2 list-disc space-y-1 pl-5">
+                                    <li v-for="(book, index) in deletionAssessment.unreturnedBooks" :key="`${book.title}-${index}`">
+                                        {{ book.title }} — due {{ book.dueDate || 'date not recorded' }}
+                                    </li>
+                                </ul>
+                            </div>
+                            <p v-if="deletionAssessment.unpaidFineCount">
+                                You can't delete your account because you have unpaid fines. Outstanding amount:
+                                <strong>{{ formatPeso(deletionAssessment.unpaidFineAmount) }}</strong>.
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        :disabled="!deletionAssessment.canDelete || deleteAccountForm.processing"
+                        class="shrink-0 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                        @click="openDeleteConfirm"
+                    >
+                        Delete Account
+                    </button>
+                </div>
+            </section>
         </div>
         <ConfirmModal
             :open="passwordConfirmOpen"
@@ -195,5 +262,26 @@ const confirmResetNotifications = () => {
             @close="notificationResetConfirmOpen = false"
             @confirm="confirmResetNotifications"
         />
+        <ConfirmModal
+            :open="deleteConfirmOpen"
+            title="Delete your account?"
+            description="Enter your current password to confirm. This action will sign you out of all devices and retain your borrowing history."
+            confirm-label="Delete Account"
+            variant="destructive"
+            :loading="deleteAccountForm.processing"
+            :error="deleteAccountForm.errors.deletion"
+            @close="cancelDeleteConfirm"
+            @confirm="confirmDeleteAccount"
+        >
+            <template #default>
+                <PasswordInput
+                    v-model="deleteAccountForm.current_password"
+                    id="delete-account-current-password"
+                    label="Current Password"
+                    autocomplete="current-password"
+                    :error="deleteAccountForm.errors.current_password"
+                />
+            </template>
+        </ConfirmModal>
     </BorrowerLayout>
 </template>

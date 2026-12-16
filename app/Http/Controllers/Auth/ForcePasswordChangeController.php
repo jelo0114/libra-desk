@@ -25,7 +25,8 @@ class ForcePasswordChangeController extends Controller
     public function update(Request $request, RememberTokenService $rememberTokens): RedirectResponse
     {
         $validated = $request->validate([
-            'password' => ['required', 'string', 'min:8', 'max:255', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'max:255'],
+            'password_confirmation' => ['required', 'string', 'same:password'],
         ]);
 
         if ($validated['password'] === 'libradeskborrower01!') {
@@ -44,6 +45,6 @@ class ForcePasswordChangeController extends Controller
 
         return redirect()
             ->route($user->isAdmin() ? 'admin.dashboard' : 'borrower.dashboard')
-            ->with('status', 'Your password has been updated.');
+            ->with('status', 'Password changed successfully.');
     }
 }

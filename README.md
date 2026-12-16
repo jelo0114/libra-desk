@@ -23,7 +23,7 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Libra Desk operations
 
-Run `npm run build` to compile the application assets; Satoshi weights are hosted locally in `resources/fonts`. Run `php artisan migrate --force` after deployment. Keep Laravel's scheduler running (`php artisan schedule:work` locally, or the standard `schedule:run` cron entry in production) to deliver daily due-date and overdue notifications at 8:00 AM Philippine Time. Run `php artisan storage:link` once to serve profile pictures.
+Run `npm run build` to compile the application assets; Satoshi weights are hosted locally in `resources/fonts`. On Windows, run `.\serve-lan.ps1` for the LAN development server; it enables PHP CLI OPcache without changing the machine-wide `php.ini`. Stop any existing server using the same port first. Run `php artisan migrate --force` after deployment. Keep Laravel's scheduler running (`php artisan schedule:work` locally, or the standard `schedule:run` cron entry in production) to deliver daily due-date and overdue notifications at 8:00 AM Philippine Time. Run `php artisan storage:link` once to serve profile pictures.
 
 ## Learning Laravel
 

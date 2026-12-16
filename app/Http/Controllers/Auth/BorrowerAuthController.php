@@ -23,6 +23,7 @@ class BorrowerAuthController extends Controller
         return Inertia::render('Auth/BorrowerLogin', [
             'status' => session('status'),
             'rememberedAccount' => $this->rememberTokens->getRememberedAccount($request),
+            'csrfToken' => csrf_token(),
         ]);
     }
 
@@ -36,9 +37,6 @@ class BorrowerAuthController extends Controller
             username: $validated['username'],
             accessCode: $validated['access_code'],
             remember: false,
-            requiredRole: null,
-            throttlePrefix: 'login',
-            failureMessage: 'Invalid username or access code.',
         );
 
         $this->rememberTokens->rememberAccountOnDevice($user, $request);

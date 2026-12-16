@@ -4,15 +4,10 @@ import { Head, useForm, usePage } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
-import { Eye, EyeOff } from 'lucide-vue-next';
 
 const props = defineProps({ profile: { type: Object, required: true } });
 const page = usePage();
 const profileConfirmOpen = ref(false);
-const passwordConfirmOpen = ref(false);
-const showCurrentPassword = ref(false);
-const showNewPassword = ref(false);
-const showConfirmPassword = ref(false);
 const profileForm = useForm({
     name: props.profile.name,
     username: props.profile.username,
@@ -20,11 +15,6 @@ const profileForm = useForm({
     phone: props.profile.phone || '',
     address: props.profile.address || '',
     profile_picture: null,
-});
-const passwordForm = useForm({
-    current_password: '',
-    password: '',
-    password_confirmation: '',
 });
 const initials = computed(() => props.profile.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase());
 const updatePhone = (event) => {
@@ -35,14 +25,6 @@ const confirmSaveProfile = () => profileForm.put('/borrower_dashboard/profile', 
     preserveScroll: true,
     forceFormData: true,
     onSuccess: () => { profileConfirmOpen.value = false; },
-});
-const changePassword = () => { passwordConfirmOpen.value = true; };
-const confirmChangePassword = () => passwordForm.put('/borrower_dashboard/password', {
-    preserveScroll: true,
-    onSuccess: () => {
-        passwordConfirmOpen.value = false;
-        passwordForm.reset();
-    },
 });
 </script>
 
@@ -111,35 +93,6 @@ const confirmChangePassword = () => passwordForm.put('/borrower_dashboard/passwo
                         <button :disabled="profileForm.processing" type="submit" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">Save Changes</button>
                     </form>
 
-                    <form @submit.prevent="changePassword" class="space-y-4 rounded-2xl border border-stone-200/80 bg-white p-6 shadow-xs">
-                        <h3 class="font-serif text-base font-semibold">Change Password</h3>
-                        <div class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
-                            <div>
-                                <label class="mb-1 block text-xs font-medium">Current Password</label>
-                                <div class="relative">
-                                    <input v-model="passwordForm.current_password" :type="showCurrentPassword ? 'text' : 'password'" required autocomplete="current-password" class="w-full rounded-xl border border-stone-200 px-3 py-2 pr-10" />
-                                    <button type="button" @click="showCurrentPassword = !showCurrentPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Show or hide current password"><Eye v-if="showCurrentPassword" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" /></button>
-                                </div>
-                                <p v-if="passwordForm.errors.current_password" class="mt-1 text-xs text-red-600">{{ passwordForm.errors.current_password }}</p>
-                            </div>
-                            <div>
-                                <label class="mb-1 block text-xs font-medium">New Password</label>
-                                <div class="relative">
-                                    <input v-model="passwordForm.password" :type="showNewPassword ? 'text' : 'password'" required autocomplete="new-password" minlength="8" class="w-full rounded-xl border border-stone-200 px-3 py-2 pr-10" />
-                                    <button type="button" @click="showNewPassword = !showNewPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Show or hide new password"><Eye v-if="showNewPassword" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" /></button>
-                                </div>
-                                <p v-if="passwordForm.errors.password" class="mt-1 text-xs text-red-600">{{ passwordForm.errors.password }}</p>
-                            </div>
-                            <div>
-                                <label class="mb-1 block text-xs font-medium">Confirm Password</label>
-                                <div class="relative">
-                                    <input v-model="passwordForm.password_confirmation" :type="showConfirmPassword ? 'text' : 'password'" required autocomplete="new-password" class="w-full rounded-xl border border-stone-200 px-3 py-2 pr-10" />
-                                    <button type="button" @click="showConfirmPassword = !showConfirmPassword" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" aria-label="Show or hide password confirmation"><Eye v-if="showConfirmPassword" class="h-4 w-4" /><EyeOff v-else class="h-4 w-4" /></button>
-                                </div>
-                            </div>
-                        </div>
-                        <button :disabled="passwordForm.processing" type="submit" class="rounded-xl border border-[#1B4332] px-4 py-2 text-xs font-semibold text-[#1B4332] disabled:opacity-50">Update Password</button>
-                    </form>
                 </div>
             </div>
         </div>
@@ -154,17 +107,6 @@ const confirmChangePassword = () => passwordForm.put('/borrower_dashboard/passwo
             :error="Object.values(profileForm.errors).join(' ')"
             @close="profileConfirmOpen = false"
             @confirm="confirmSaveProfile"
-        />
-        <ConfirmModal
-            :open="passwordConfirmOpen"
-            title="Change password?"
-            description="Your current password will be replaced. Confirm only if you intend to use the new password."
-            confirm-label="Change Password"
-            variant="warning"
-            :loading="passwordForm.processing"
-            :error="Object.values(passwordForm.errors).join(' ')"
-            @close="passwordConfirmOpen = false"
-            @confirm="confirmChangePassword"
         />
     </BorrowerLayout>
 </template>

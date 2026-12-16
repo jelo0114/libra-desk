@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\User;
 use App\Models\UserSetting;
+use App\Services\AccountDeletionService;
+use App\Services\Auth\RememberTokenService;
 use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -381,6 +383,29 @@ class AccountController extends Controller
 
         return redirect()->route('login')
             ->with('status', 'All sessions have been signed out. Please sign in again.');
+    }
+
+    public function destroy(
+        Request $request,
+        AccountDeletionService $deletion,
+        RememberTokenService $rememberTokens,
+    ): RedirectResponse {
+        $borrower = $request->user();
+        abort_unless($borrower->isBorrower(), 403);
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+        ]);
+
+        $deletion->delete($borrower, $borrower, $rememberTokens, $validated['current_password']);
+        $rememberTokens->revokeCookieToken($request);
+        $rememberTokens->forgetAccountOnDevice();
+
+        Auth::guard('web')->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect()->route('login')->with('status', 'Your account has been deleted.');
     }
 
     private function logActivity(Request $request, string $action, string $description, array $metadata = []): void

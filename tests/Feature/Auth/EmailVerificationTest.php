@@ -10,6 +10,7 @@ use App\Services\Auth\PendingBorrowerRegistrationStore;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -27,6 +28,12 @@ class EmailVerificationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.database' => ':memory:',
+        ]);
+        DB::purge('sqlite');
 
         $this->createTestSchema();
         $this->pendingCachePath = storage_path('framework/testing/pending-registrations-'.Str::uuid());
@@ -330,6 +337,7 @@ class EmailVerificationTest extends TestCase
             $table->string('phone')->nullable();
             $table->string('profile_photo_path')->nullable();
             $table->text('address')->nullable();
+            $table->softDeletes();
             $table->timestamps();
         });
         Schema::create('activity_logs', function (Blueprint $table): void {

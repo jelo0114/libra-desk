@@ -4,8 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\User;
+use App\Services\AccountDeletionService;
 use App\Services\Auth\RememberTokenService;
 use App\Services\NotificationService;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,13 +20,23 @@ use Inertia\Response;
 
 class AdminBorrowerController extends Controller
 {
+    private const DEFAULT_BORROWER_PASSWORD = 'libradeskborrower01!';
+
     public function index(Request $request): Response
     {
-        $summary = DB::table('borrower_management_summary')->first();
-
-        if ($summary === null) {
-            throw new \LogicException('The borrower_management_summary view returned no rows.');
-        }
+        $summary = [
+            'total' => User::query()->where('role', User::ROLE_BORROWER)->count(),
+            'active' => User::query()->where('role', User::ROLE_BORROWER)->where('status', 'Active')->count(),
+            'inactive' => User::query()->where('role', User::ROLE_BORROWER)->where('status', 'Inactive')->count(),
+            'overdue' => DB::table('borrowings')
+                ->join('users', 'users.id', '=', 'borrowings.borrower_id')
+                ->where('users.role', User::ROLE_BORROWER)
+                ->whereNull('users.deleted_at')
+                ->whereNull('borrowings.returned_date')
+                ->whereDate('borrowings.due_date', '<', today()->toDateString())
+                ->distinct()
+                ->count('borrowings.borrower_id'),
+        ];
 
         $borrowers = DB::table('borrower_management_list as borrower_list')
             ->join('users', 'users.id', '=', 'borrower_list.id')
@@ -41,6 +54,7 @@ class AdminBorrowerController extends Controller
                 'borrower_list.status',
             ])
             ->where('users.role', User::ROLE_BORROWER)
+            ->whereNull('users.deleted_at')
             ->orderBy('borrower_list.fullName')
             ->get()
             ->map(fn (object $borrower): array => [
@@ -59,12 +73,7 @@ class AdminBorrowerController extends Controller
             ->all();
 
         return Inertia::render('Admin/Borrowers', [
-            'summary' => [
-                'total' => (int) $summary->totalBorrowers,
-                'active' => (int) $summary->activeBorrowers,
-                'inactive' => (int) $summary->inactiveBorrowers,
-                'overdue' => (int) $summary->borrowersWithOverdueBooks,
-            ],
+            'summary' => $summary,
             'borrowers' => $borrowers,
             'borrowerHistory' => Inertia::optional(fn (): array => $this->borrowingHistory($request)),
             'borrowerFines' => Inertia::optional(fn (): array => $this->fineDetails($request)),
@@ -223,31 +232,75 @@ class AdminBorrowerController extends Controller
     {
         $this->ensureBorrower($user);
 
-        $defaultPassword = 'libradeskborrower01!';
+        $resetUsername = null;
 
-        DB::transaction(function () use ($request, $user, $rememberTokens, $defaultPassword): void {
-            $user->forceFill([
-                'password' => Hash::make($defaultPassword),
-                'must_change_password' => true,
-                'password_reset_by' => $request->user()->getAuthIdentifier(),
-                'password_reset_at' => now(),
-            ])->save();
+        try {
+            DB::transaction(function () use ($request, $user, $rememberTokens, &$resetUsername): void {
+                $borrower = User::query()
+                    ->where('role', User::ROLE_BORROWER)
+                    ->lockForUpdate()
+                    ->findOrFail($user->getKey());
+                $resetUsername = $borrower->username;
 
-            $rememberTokens->revokeAllForUser($user);
+                $borrower->forceFill([
+                    'password' => Hash::make(self::DEFAULT_BORROWER_PASSWORD),
+                    'must_change_password' => true,
+                    'password_reset_by' => $request->user()->getAuthIdentifier(),
+                    'password_reset_at' => now(),
+                ])->save();
 
-            DB::table('sessions')->where('user_id', $user->getKey())->delete();
+                $rememberTokens->revokeAllForUser($borrower);
 
-            $this->logActivity(
-                $request,
-                'Borrower password reset',
-                "Reset password for {$user->name} (@{$user->username})."
-            );
-        });
+                if (config('session.driver') === 'database') {
+                    DB::connection(config('session.connection'))
+                        ->table(config('session.table', 'sessions'))
+                        ->where('user_id', $borrower->getKey())
+                        ->delete();
+                }
 
-        return back(303)->with(
-            'status',
-            "Password reset for {$user->name}. Username: {$user->username} | Default Password: {$defaultPassword}"
-        );
+                $this->logActivity(
+                    $request,
+                    'Borrower password reset',
+                    "Reset password for borrower {$borrower->name} (@{$borrower->username}, ID {$borrower->getKey()})."
+                );
+            });
+        } catch (QueryException $exception) {
+            report($exception);
+
+            return redirect()->back(303)->withErrors([
+                'resetPassword' => 'Unable to reset the borrower password. No changes were made.',
+            ]);
+        }
+
+        return redirect()->back(303)->with([
+            'status' => 'Password reset successful.',
+            'passwordReset' => [
+                'username' => $resetUsername,
+                'defaultPassword' => self::DEFAULT_BORROWER_PASSWORD,
+            ],
+        ]);
+    }
+
+    public function deletionEligibility(User $user, AccountDeletionService $deletion): JsonResponse
+    {
+        $this->ensureBorrower($user);
+
+        return response()->json($deletion->assessment($user));
+    }
+
+    public function destroy(
+        Request $request,
+        User $user,
+        AccountDeletionService $deletion,
+        RememberTokenService $rememberTokens,
+    ): RedirectResponse {
+        $this->ensureBorrower($user);
+        abort_unless($request->user()->isAdmin(), 403);
+
+        $deletion->delete($user, $request->user(), $rememberTokens);
+
+        return redirect()->route('admin.borrowers', [], 303)
+            ->with('status', "Borrower account {$user->name} (@{$user->username}) deleted.");
     }
 
     private function ensureBorrower(User $user): void

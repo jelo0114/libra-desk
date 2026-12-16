@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `users` (
     `remember_token` VARCHAR(100) NULL DEFAULT NULL,
     `created_at` TIMESTAMP NULL DEFAULT NULL,
     `updated_at` TIMESTAMP NULL DEFAULT NULL,
+    `deleted_at` TIMESTAMP NULL DEFAULT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `users_username_unique` (`username`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -92,6 +93,13 @@ BEGIN
         ALTER TABLE `users` ADD COLUMN `updated_at` TIMESTAMP NULL DEFAULT NULL AFTER `created_at`;
     END IF;
 
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'deleted_at'
+    ) THEN
+        ALTER TABLE `users` ADD COLUMN `deleted_at` TIMESTAMP NULL DEFAULT NULL AFTER `updated_at`;
+    END IF;
+
     -- If a legacy email column exists as NOT NULL, make it nullable so username-only inserts succeed
     IF EXISTS (
         SELECT 1 FROM information_schema.COLUMNS
@@ -128,12 +136,14 @@ SELECT
     `created_at`,
     `updated_at`
 FROM `users`
+WHERE `deleted_at` IS NULL
 ORDER BY `created_at` DESC, `id` DESC;
 
 SELECT
     `role`,
     COUNT(*) AS `total_accounts`
 FROM `users`
+WHERE `deleted_at` IS NULL
 GROUP BY `role`;
 
 -- ============================================================================
