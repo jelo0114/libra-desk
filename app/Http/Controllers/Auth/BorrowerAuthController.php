@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
-use App\Models\User;
+use App\Services\Auth\RememberTokenService;
 use App\Services\Auth\RoleAuthenticationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,58 +15,51 @@ class BorrowerAuthController extends Controller
 {
     public function __construct(
         private readonly RoleAuthenticationService $authService,
+        private readonly RememberTokenService $rememberTokens,
     ) {}
 
-    /**
-     * Display the shared login page.
-     */
     public function create(Request $request): Response
     {
-        $lastUsername = $request->session()->get('auth.login.last_username');
-        $pendingVerificationUserId = $request->session()->get('pending_email_verification_user_id');
-        $lockout = $this->authService->lockoutState(
-            $request,
-            is_string($lastUsername) ? $lastUsername : null,
-        );
-        $verificationResendAvailable = is_numeric($pendingVerificationUserId)
-            && User::query()
-                ->whereKey($pendingVerificationUserId)
-                ->where('role', User::ROLE_BORROWER)
-                ->whereHas('emailVerification')
-                ->exists();
-
-        if ($lockout === null) {
-            $request->session()->forget('auth.login.last_username');
-        }
-
         return Inertia::render('Auth/BorrowerLogin', [
             'status' => session('status'),
-            'lockout' => $lockout,
-            'verificationResendAvailable' => $verificationResendAvailable,
-            'csrfToken' => csrf_token(),
-            'oldUsername' => old('username', ''),
+            'rememberedAccount' => $this->rememberTokens->getRememberedAccount($request),
         ]);
     }
 
-    /**
-     * Authenticate either an administrator or a borrower.
-     */
     public function store(LoginRequest $request): RedirectResponse
     {
         $validated = $request->validated();
+        $remember = (bool) ($validated['remember'] ?? false);
 
         $user = $this->authService->authenticate(
             request: $request,
             username: $validated['username'],
             accessCode: $validated['access_code'],
-            remember: $request->shouldRemember(),
+            remember: false,
+            requiredRole: null,
+            throttlePrefix: 'login',
+            failureMessage: 'Invalid username or access code.',
         );
 
-        $request->session()->flash('auth.remembered_login', [
-            'username' => $user->username,
-            'remember' => $request->shouldRemember(),
-        ]);
+        $this->rememberTokens->rememberAccountOnDevice($user, $request);
+
+        if ($remember) {
+            $this->rememberTokens->issue($user, $request);
+        } else {
+            $this->rememberTokens->revokeCookieToken($request);
+        }
+
+        if ($user->must_change_password) {
+            return redirect()->route('password.force.edit');
+        }
 
         return redirect()->route($user->isAdmin() ? 'admin.dashboard' : 'borrower.dashboard');
+    }
+
+    public function forgetAccount(): RedirectResponse
+    {
+        $this->rememberTokens->forgetAccountOnDevice();
+
+        return redirect()->route('login');
     }
 }

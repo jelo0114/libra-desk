@@ -16,6 +16,7 @@ class UserNotificationController extends Controller
     {
         $notifications = UserNotification::query()
             ->where('user_id', $request->user()->getKey())
+            ->where('type', '<>', 'chat')
             ->latest('created_at')
             ->limit(250)
             ->get(['id', 'type', 'title', 'message', 'read_at', 'created_at'])
@@ -35,6 +36,7 @@ class UserNotificationController extends Controller
             'notifications' => $notifications,
             'unreadCount' => UserNotification::query()
                 ->where('user_id', $request->user()->getKey())
+                ->where('type', '<>', 'chat')
                 ->whereNull('read_at')
                 ->count(),
         ]);
@@ -42,7 +44,10 @@ class UserNotificationController extends Controller
 
     public function markRead(Request $request, UserNotification $notification): RedirectResponse
     {
-        abort_unless($notification->user_id === $request->user()->getKey(), 404);
+        abort_unless(
+            $notification->user_id === $request->user()->getKey() && $notification->type !== 'chat',
+            404,
+        );
         $notification->update(['read_at' => now()]);
 
         return back(303);
@@ -52,6 +57,7 @@ class UserNotificationController extends Controller
     {
         UserNotification::query()
             ->where('user_id', $request->user()->getKey())
+            ->where('type', '<>', 'chat')
             ->whereNull('read_at')
             ->update(['read_at' => now()]);
 

@@ -3,7 +3,6 @@ import { ref } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import BorrowerLayout from '@/Components/Borrower/BorrowerLayout.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
-import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
 import { useInertiaPolling } from '@/Composables/useInertiaPolling';
 
@@ -12,6 +11,15 @@ const page = usePage();
 const returnTarget = ref(null);
 const requestError = ref('');
 const isSubmitting = ref(false);
+const resetReturnRequest = () => {
+    returnTarget.value = null;
+    requestError.value = '';
+};
+
+const closeReturnRequest = () => {
+    if (isSubmitting.value) return;
+    resetReturnRequest();
+};
 
 const submitReturnRequest = () => {
     if (!returnTarget.value || isSubmitting.value) return;
@@ -21,10 +29,10 @@ const submitReturnRequest = () => {
     router.post('/borrower_dashboard/returns', { borrowing_id: returnTarget.value.id }, {
         preserveScroll: true,
         onSuccess: () => {
-            returnTarget.value = null;
+            resetReturnRequest();
         },
         onError: (errors) => {
-            requestError.value = Object.values(errors)[0] || 'Unable to submit your return request.';
+            requestError.value = Object.values(errors).flat().join(' ') || 'Unable to submit your return request.';
         },
         onFinish: () => {
             isSubmitting.value = false;
@@ -76,17 +84,21 @@ useInertiaPolling(['borrowings'], { enabled: () => !isSubmitting.value });
             </div>
         </div>
 
-        <ConfirmModal
-            :open="!!returnTarget"
-            title="Submit return request?"
-            :record-name="returnTarget?.transactionId"
-            :description="`Request to return '${returnTarget?.bookTitle}'. It remains active until an administrator inspects and confirms the return.`"
-            confirm-label="Submit Return Request"
-            variant="warning"
-            :loading="isSubmitting"
-            :error="requestError"
-            @close="returnTarget = null"
-            @confirm="submitReturnRequest"
-        />
+        <div v-if="returnTarget" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-labelledby="return-request-title">
+            <form class="my-auto w-full max-w-xl space-y-4 rounded-2xl bg-white p-5 shadow-xl sm:p-6" @submit.prevent="submitReturnRequest">
+                <div>
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">{{ returnTarget.transactionId }}</p>
+                    <h2 id="return-request-title" class="mt-1 font-serif text-lg font-semibold text-[#1B4332]">Submit return request?</h2>
+                    <p class="mt-1 text-sm text-gray-600">Request to return “{{ returnTarget.bookTitle }}”. The book remains active until an administrator inspects and confirms the return.</p>
+                </div>
+
+                <div class="flex justify-end gap-2 border-t border-stone-100 pt-4">
+                    <button type="button" :disabled="isSubmitting" @click="closeReturnRequest" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold disabled:opacity-50">Cancel</button>
+                    <button type="submit" :disabled="isSubmitting" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
+                        {{ isSubmitting ? 'Submitting...' : 'Submit Return Request' }}
+                    </button>
+                </div>
+            </form>
+        </div>
     </BorrowerLayout>
 </template>

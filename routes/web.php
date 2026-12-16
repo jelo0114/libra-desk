@@ -11,12 +11,13 @@ use App\Http\Controllers\AdminSettingsController;
 use App\Http\Controllers\Auth\BorrowerAuthController;
 use App\Http\Controllers\Auth\BorrowerRegistrationController;
 use App\Http\Controllers\Auth\EmailVerificationController;
+use App\Http\Controllers\Auth\ForcePasswordChangeController;
 use App\Http\Controllers\Auth\LogoutController;
 use App\Http\Controllers\BorrowerCirculationController;
 use App\Http\Controllers\BorrowerDashboardController;
 use App\Http\Controllers\CategoryController;
-use App\Http\Controllers\ChatController;
 use App\Http\Controllers\CirculationController;
+use App\Http\Controllers\ReturnRequestEvidenceController;
 use App\Http\Controllers\UserNotificationController;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -36,6 +37,7 @@ Route::get('/', function (Request $request, BorrowerAuthController $borrowerAuth
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [BorrowerAuthController::class, 'create'])->name('login');
     Route::post('/login', [BorrowerAuthController::class, 'store'])->name('login.store');
+    Route::post('/login/forget-account', [BorrowerAuthController::class, 'forgetAccount'])->name('login.forget');
 
     Route::get('/register', [BorrowerRegistrationController::class, 'create'])->name('register');
     Route::post('/register', [BorrowerRegistrationController::class, 'store'])->name('register.store');
@@ -50,10 +52,9 @@ Route::post('/logout', LogoutController::class)
     ->middleware('auth')
     ->name('logout');
 
-Route::middleware(['auth'])->prefix('chat')->group(function (): void {
-    Route::get('/conversations', [ChatController::class, 'index'])->name('chat.conversations.index');
-    Route::post('/conversations/{conversation}/messages', [ChatController::class, 'store'])->name('chat.messages.store');
-    Route::get('/messages/{message}/attachment', [ChatController::class, 'attachment'])->name('chat.attachments.show');
+Route::middleware('auth')->group(function (): void {
+    Route::get('/force-password-change', [ForcePasswordChangeController::class, 'edit'])->name('password.force.edit');
+    Route::post('/force-password-change', [ForcePasswordChangeController::class, 'update'])->name('password.force.update');
 });
 
 Route::get('/borrower/dashboard', BorrowerDashboardController::class)
@@ -73,6 +74,7 @@ Route::middleware(['auth', 'role:'.User::ROLE_BORROWER, 'library.operational'])-
     Route::get('/borrowings', [BorrowerCirculationController::class, 'borrowings'])->name('borrower.borrowings');
     Route::post('/returns', [BorrowerCirculationController::class, 'storeReturnRequest'])->name('borrower.returns.store');
     Route::get('/returns', [BorrowerCirculationController::class, 'returnRequests'])->name('borrower.returns');
+    Route::get('/returns/evidence/{image}', [ReturnRequestEvidenceController::class, 'show'])->name('borrower.returns.evidence');
     Route::get('/history', [BorrowerCirculationController::class, 'history'])->name('borrower.history');
     Route::get('/fines', [BorrowerCirculationController::class, 'fines'])->name('borrower.fines');
     Route::post('/fines/{fine}/payment', [BorrowerCirculationController::class, 'submitFinePayment'])->name('borrower.fines.payment');
@@ -112,6 +114,7 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::get('/fine-payments/{payment}/proof', [BorrowerCirculationController::class, 'finePaymentProof'])
         ->name('admin.fines.proof');
     Route::get('/books', [AdminBookController::class, 'index'])->name('admin.books');
+    Route::post('/books/lookup', [AdminBookController::class, 'lookup'])->name('admin.books.lookup');
     Route::get('/books/isbn/generate', [AdminBookController::class, 'generateIsbn'])->name('admin.books.isbn.generate');
     Route::get('/books/isbn', [AdminBookController::class, 'lookupIsbn'])->name('admin.books.isbn');
     Route::post('/books', [AdminBookController::class, 'store'])->name('admin.books.store');
@@ -126,9 +129,11 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
     Route::get('/borrowers', [AdminBorrowerController::class, 'index'])->name('admin.borrowers');
     Route::put('/borrowers/{user}', [AdminBorrowerController::class, 'update'])->name('admin.borrowers.update');
     Route::patch('/borrowers/{user}/status', [AdminBorrowerController::class, 'updateStatus'])->name('admin.borrowers.status');
+    Route::post('/borrowers/{user}/reset-password', [AdminBorrowerController::class, 'resetPassword'])->name('admin.borrowers.reset-password');
     Route::get('/requests', [CirculationController::class, 'borrowingRequests'])->name('admin.requests');
     Route::get('/borrowings', [CirculationController::class, 'activeBorrowings'])->name('admin.borrowings');
     Route::get('/returns', [CirculationController::class, 'returnRequests'])->name('admin.returns');
+    Route::get('/returns/evidence/{image}', [ReturnRequestEvidenceController::class, 'show'])->name('admin.returns.evidence');
     Route::get('/overdue', [CirculationController::class, 'overdueBooks'])->name('admin.overdue');
     Route::get('/fines', [CirculationController::class, 'fines'])->name('admin.fines');
     Route::get('/reports', AdminReportController::class)->name('admin.reports');
@@ -155,7 +160,7 @@ Route::middleware(['auth', 'role:'.User::ROLE_ADMIN])->prefix('admin_dashboard')
 
 // Development-only prototype preview routes (no DB or authentication required)
 if (app()->environment('local')) {
-    Route::prefix('prototype/borrower_dashboard')->group(function (): void {
+    Route::middleware(['auth', 'role:'.User::ROLE_BORROWER])->prefix('prototype/borrower_dashboard')->group(function (): void {
         Route::get('/', fn () => Inertia::render('Borrower/borrower_dashboard', ['prototypeMode' => true]))->name('prototype.borrower.dashboard');
         Route::get('/catalog', fn () => Inertia::render('Borrower/BookCatalog', ['prototypeMode' => true]));
         Route::get('/requests', fn () => Inertia::render('Borrower/MyRequests', ['prototypeMode' => true]));

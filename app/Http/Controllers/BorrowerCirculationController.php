@@ -7,12 +7,11 @@ use App\Models\Book;
 use App\Models\Borrowing;
 use App\Models\BorrowingRequest;
 use App\Models\Category;
-use App\Models\Conversation;
-use App\Models\ConversationMessage;
 use App\Models\Fine;
 use App\Models\FinePayment;
 use App\Models\LibrarySetting;
 use App\Models\ReturnRequest;
+use App\Models\ReturnRequestImage;
 use App\Models\User;
 use App\Services\NotificationService;
 use Carbon\Carbon;
@@ -182,7 +181,14 @@ class BorrowerCirculationController extends Controller
     public function returnRequests(Request $request): Response
     {
         $returns = ReturnRequest::query()
-            ->with('borrowing:id,book_id,borrowed_date,due_date', 'borrowing.book:id,title,author')
+            ->with([
+                'borrowing:id,book_id,borrowed_date,due_date',
+                'borrowing.book:id,title,author',
+                'images' => fn ($query) => $query
+                    ->whereHas('uploader', fn ($query) => $query->where('role', User::ROLE_ADMIN))
+                    ->select(['id', 'return_request_id', 'uploaded_by']),
+                'images.uploader:id,name,role',
+            ])
             ->whereHas('borrowing', fn ($query) => $query->where('borrower_id', $request->user()->getAuthIdentifier()))
             ->latest('request_date')
             ->get()
@@ -203,6 +209,13 @@ class BorrowerCirculationController extends Controller
                 'notes' => $returnRequest->notes,
                 'overdueFee' => (float) $returnRequest->overdue_fee,
                 'damageFee' => (float) $returnRequest->damage_fee,
+                'evidenceImages' => $returnRequest->images
+                    ->map(fn (ReturnRequestImage $image): array => [
+                        'id' => (int) $image->getKey(),
+                        'url' => route('borrower.returns.evidence', $image->getKey()),
+                        'uploadedByName' => $image->uploader?->name,
+                    ])
+                    ->all(),
             ])
             ->all();
 
@@ -228,7 +241,7 @@ class BorrowerCirculationController extends Controller
             ->get();
         $latestPayments = $paymentRecords->unique('fine_id')->keyBy('fine_id');
         $fines = Fine::query()
-            ->with('borrowing.book:id,title,isbn')
+            ->with(['borrowing.book:id,title,isbn', 'borrowing.returnRequests.images'])
             ->where('borrower_id', $userId)
             ->latest('created_at')
             ->get()
@@ -251,6 +264,14 @@ class BorrowerCirculationController extends Controller
                     'assessedDate' => $assessedAt?->format('Y-m-d'),
                     'assessedTime' => $assessedAt?->format('H:i:s'),
                     'paidDate' => $paidAt?->format('Y-m-d'),
+                    'damageEvidence' => $fine->borrowing?->returnRequests
+                        ?->flatMap(fn ($rr) => $rr->images ?? collect())
+                        ->map(fn ($img) => [
+                            'id' => (int) $img->id,
+                            'url' => route('borrower.returns.evidence', $img->id),
+                        ])
+                        ->values()
+                        ->all() ?? [],
                     'paidTime' => $paidAt?->format('H:i:s'),
                     'latestPayment' => $latestPayment ? [
                         'id' => (int) $latestPayment->id,
@@ -349,21 +370,6 @@ class BorrowerCirculationController extends Controller
             ]);
 
             $lockedFine->update(['status' => 'Pending Verification']);
-
-            $conversation = Conversation::query()->firstOrCreate(
-                ['borrower_id' => $borrower->getKey(), 'fine_id' => null],
-                ['subject' => 'Message to Library']
-            );
-            $reference = $payment->reference_number ? ' Reference number: '.$payment->reference_number.'.' : '';
-            $message = $validated['payment_method'] === 'GCash'
-                ? 'I have submitted my GCash payment proof for Fine #'.str_pad((string) $lockedFine->getKey(), 3, '0', STR_PAD_LEFT).'. Please verify my payment.'
-                : 'I intend to pay Fine #'.str_pad((string) $lockedFine->getKey(), 3, '0', STR_PAD_LEFT).' by cash at the library counter.';
-            ConversationMessage::query()->create([
-                'conversation_id' => $conversation->getKey(),
-                'sender_id' => $borrower->getKey(),
-                'message' => $message.' Fine ID: '.$lockedFine->getKey().'. Book: '.($lockedFine->borrowing?->book?->title ?? 'Unknown').'. Amount: PHP '.number_format((float) $lockedFine->amount, 2).'.'.$reference,
-                'attachment_path' => $proofPath,
-            ]);
 
             $notifications->send(
                 $borrower,
@@ -587,6 +593,7 @@ class BorrowerCirculationController extends Controller
         $validated = $request->validate([
             'borrowing_id' => ['required', 'integer', 'exists:borrowings,id'],
             'notes' => ['nullable', 'string', 'max:1000'],
+            'evidence' => ['prohibited'],
         ]);
 
         $autoConfirmed = false;

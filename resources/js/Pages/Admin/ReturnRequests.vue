@@ -1,12 +1,13 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onUnmounted, reactive, ref, watch } from 'vue';
 import { Head, router, usePage } from '@inertiajs/vue3';
 import AdminLayout from '@/Components/Admin/AdminLayout.vue';
 import StatusBadge from '@/Components/Borrower/StatusBadge.vue';
 import ConfirmModal from '@/Components/Borrower/ConfirmModal.vue';
 import EmptyState from '@/Components/Borrower/EmptyState.vue';
+import CurrencyInput from '@/Components/CurrencyInput.vue';
 import { useInertiaPolling } from '@/Composables/useInertiaPolling';
-import { Search } from 'lucide-vue-next';
+import { ImagePlus, Search, X } from 'lucide-vue-next';
 
 const props = defineProps({
     returnRequests: { type: Array, required: true },
@@ -18,6 +19,7 @@ const search = ref('');
 const statusFilter = ref('All');
 const dateFilter = ref('');
 const detailReturn = ref(null);
+const previewImage = ref(null);
 const returnTarget = ref(null);
 const returnConfirmOpen = ref(false);
 const rejectTarget = ref(null);
@@ -28,6 +30,8 @@ const returnError = ref('');
 const returnErrors = ref({});
 const rejectError = ref('');
 const processing = ref(false);
+const evidenceFiles = ref([]);
+const evidenceInput = ref(null);
 const returnForm = reactive({
     book_condition: 'Good Condition',
     condition_notes: '',
@@ -53,6 +57,45 @@ const filteredReturns = computed(() => {
 });
 
 const formatPeso = (amount) => `₱${Number(amount || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const evidenceFor = (item) => item?.evidenceImages ?? [];
+const evidenceError = computed(() => {
+    const field = Object.keys(returnErrors.value).find((key) => key === 'evidence' || key.startsWith('evidence.'));
+
+    return field ? returnErrors.value[field] : '';
+});
+const clearEvidenceFiles = () => {
+    evidenceFiles.value.forEach(({ previewUrl }) => URL.revokeObjectURL(previewUrl));
+    evidenceFiles.value = [];
+    if (evidenceInput.value) evidenceInput.value.value = '';
+};
+const selectEvidenceFiles = (event) => {
+    const selectedFiles = Array.from(event.target.files || []);
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    const availableSlots = Math.max(0, 5 - evidenceFiles.value.length);
+    const acceptedFiles = selectedFiles.filter((file) =>
+        allowedTypes.includes(file.type) && file.size <= 5 * 1024 * 1024
+    );
+    Object.keys(returnErrors.value)
+        .filter((field) => field === 'evidence' || field.startsWith('evidence.'))
+        .forEach((field) => delete returnErrors.value[field]);
+
+    if (acceptedFiles.length !== selectedFiles.length) {
+        returnErrors.value.evidence = 'Choose JPG, PNG, or WEBP images up to 5 MB each.';
+    } else if (selectedFiles.length > availableSlots) {
+        returnErrors.value.evidence = 'You can attach up to 5 images.';
+    } else {
+        delete returnErrors.value.evidence;
+    }
+
+    acceptedFiles.slice(0, availableSlots).forEach((file) => {
+        evidenceFiles.value.push({ file, previewUrl: URL.createObjectURL(file) });
+    });
+    event.target.value = '';
+};
+const removeEvidenceFile = (index) => {
+    URL.revokeObjectURL(evidenceFiles.value[index].previewUrl);
+    evidenceFiles.value.splice(index, 1);
+};
 const roundMoney = (amount) => Math.round((Number(amount || 0) + Number.EPSILON) * 100) / 100;
 const suggestedOverdueFine = (item) =>
     roundMoney(Number(item?.overdueDays || 0) * Number(props.settings.overdueRate || 0));
@@ -104,6 +147,7 @@ const clearReturnFieldError = (field) => {
 };
 
 const openReturn = (item) => {
+    clearEvidenceFiles();
     returnTarget.value = item;
     returnError.value = '';
     returnErrors.value = {};
@@ -120,6 +164,7 @@ const closeReturn = () => {
     if (processing.value) return;
     returnTarget.value = null;
     returnError.value = '';
+    clearEvidenceFiles();
 };
 
 const prepareConfirmReturn = () => {
@@ -129,6 +174,11 @@ const prepareConfirmReturn = () => {
 
     if (returnForm.book_condition !== 'Good Condition' && !returnForm.condition_notes.trim()) {
         returnErrors.value.condition_notes = 'Enter notes describing the book condition.';
+        return;
+    }
+
+    if (returnForm.book_condition === 'Damaged' && evidenceFiles.value.length === 0) {
+        returnErrors.value.evidence = 'Attach at least one image of the damage before confirming this return.';
         return;
     }
 
@@ -168,14 +218,17 @@ const confirmReturn = () => {
     processing.value = true;
     router.post(`/admin_dashboard/returns/${returnTarget.value.id}/confirm`, {
         ...returnForm,
+        evidence: evidenceFiles.value.map(({ file }) => file),
         overdue_fine_amount: Number(returnForm.overdue_fine_amount).toFixed(2),
         condition_fine_amount: Number(returnForm.condition_fine_amount).toFixed(2),
         fine_override_reason: returnForm.fine_override_reason.trim(),
     }, {
+        forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
             returnConfirmOpen.value = false;
             returnTarget.value = null;
+            clearEvidenceFiles();
         },
         onError: (errors) => {
             returnErrors.value = errors;
@@ -221,6 +274,7 @@ const confirmReject = () => {
 useInertiaPolling(['returnRequests', 'settings'], {
     enabled: () => !processing.value,
 });
+onUnmounted(clearEvidenceFiles);
 </script>
 
 <template>
@@ -309,25 +363,104 @@ useInertiaPolling(['returnRequests', 'settings'], {
             </div>
         </div>
 
-        <ConfirmModal
-            :open="!!detailReturn"
-            :title="`Return ${detailReturn?.returnId || ''}`"
-            :message="`${detailReturn?.borrowerName} returned '${detailReturn?.bookTitle}' for inspection. Request status: ${detailReturn?.status}. ${detailReturn?.conditionNotes || ''}`"
-            confirm-label="Close"
-            @close="detailReturn = null"
-            @confirm="detailReturn = null"
-        />
+        <div v-if="detailReturn" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-labelledby="return-detail-title" @click.self="detailReturn = null">
+            <article class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-6">
+                <header class="flex items-start justify-between gap-4">
+                    <div>
+                        <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">{{ detailReturn.returnId }} · {{ detailReturn.status }}</p>
+                        <h2 id="return-detail-title" class="mt-1 font-serif text-xl font-semibold text-[#1B4332]">Return request details</h2>
+                        <p class="mt-1 text-sm text-gray-600">{{ detailReturn.borrowerName }} · {{ detailReturn.bookTitle }}</p>
+                    </div>
+                    <button type="button" @click="detailReturn = null" class="rounded-lg p-2 text-gray-500 hover:bg-stone-100" aria-label="Close return details">
+                        <X class="h-5 w-5" />
+                    </button>
+                </header>
 
-        <div v-if="returnTarget" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-[1px]">
-            <form class="my-auto w-full max-w-2xl space-y-4 rounded-2xl bg-white p-5 shadow-xl sm:p-6" novalidate @submit.prevent="prepareConfirmReturn">
-                <div>
+                <section class="mt-5">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">Condition evidence</h3>
+                    <div v-if="evidenceFor(detailReturn).length" class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        <button v-for="image in evidenceFor(detailReturn)" :key="image.id" type="button" @click="previewImage = image" class="group overflow-hidden rounded-xl border border-stone-200 text-left">
+                            <img :src="image.url" alt="Book condition evidence" class="h-32 w-full object-cover transition group-hover:scale-[1.02]" />
+                            <span class="block px-3 py-2 text-xs font-medium text-[#1B4332]">{{ image.uploadedByName || 'Uploader not recorded' }}</span>
+                        </button>
+                    </div>
+                    <p v-else class="mt-2 rounded-xl bg-stone-50 px-3 py-4 text-sm text-gray-500">No condition images were attached to this return request.</p>
+                    <p v-if="evidenceFor(detailReturn).length" class="mt-2 text-[11px] text-gray-500">Images are supporting evidence only; inspect the physical book before recording its condition.</p>
+                </section>
+
+                <section v-if="detailReturn.bookCondition || detailReturn.conditionNotes" class="mt-5 rounded-xl border border-stone-200 p-4">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">Recorded inspection</h3>
+                    <p v-if="detailReturn.bookCondition" class="mt-2 text-sm"><span class="font-medium">Condition:</span> {{ detailReturn.bookCondition }}</p>
+                    <p v-if="detailReturn.conditionNotes" class="mt-1 whitespace-pre-line text-sm text-gray-600">{{ detailReturn.conditionNotes }}</p>
+                </section>
+
+                <footer class="mt-5 flex justify-end border-t border-stone-100 pt-4">
+                    <button type="button" @click="detailReturn = null" class="rounded-xl bg-[#1B4332] px-4 py-2 text-sm font-semibold text-white hover:bg-[#40916C]">Close details</button>
+                </footer>
+            </article>
+        </div>
+
+        <div v-if="returnTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]">
+            <form class="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl" novalidate @submit.prevent="prepareConfirmReturn">
+                <div class="border-b border-stone-100 px-5 py-4 sm:px-6">
                     <p class="text-[11px] font-semibold uppercase tracking-wider text-[#40916C]">Inspect Book</p>
-                    <h2 class="mt-1 font-serif text-lg font-semibold text-[#1B4332]">Confirm Return · {{ returnTarget.returnId }}</h2>
-                    <p class="mt-1 text-sm text-gray-600">{{ returnTarget.borrowerName }} · {{ returnTarget.bookTitle }}</p>
-                    <p class="mt-0.5 text-xs text-gray-500">ISBN: {{ returnTarget.isbn || '—' }} · {{ returnTarget.overdueDays }} overdue day(s)</p>
+                    <h2 class="mt-0.5 font-serif text-lg font-semibold text-[#1B4332]">Confirm Return · {{ returnTarget.returnId }}</h2>
+                    <div class="mt-2 grid grid-cols-1 gap-1 text-xs text-gray-600 sm:grid-cols-2">
+                        <p><span class="text-gray-400">Borrower:</span> <span class="font-medium text-[#1F2937]">{{ returnTarget.borrowerName }}</span></p>
+                        <p><span class="text-gray-400">Book:</span> <span class="font-medium text-[#1F2937]">{{ returnTarget.bookTitle }}</span></p>
+                        <p><span class="text-gray-400">ISBN:</span> {{ returnTarget.isbn || '—' }}</p>
+                        <p><span class="text-gray-400">Overdue:</span> {{ returnTarget.overdueDays }} day(s)</p>
+                    </div>
                 </div>
 
+                <div class="flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
+
                 <p v-if="returnError" role="alert" class="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{{ returnError }}</p>
+
+                <section class="rounded-xl border border-stone-200 p-3">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">Condition evidence</h3>
+                    <div v-if="evidenceFor(returnTarget).length" class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        <button v-for="image in evidenceFor(returnTarget)" :key="image.id" type="button" @click="previewImage = image" class="overflow-hidden rounded-lg border border-stone-200 text-left">
+                            <img :src="image.url" alt="Book condition evidence" class="h-24 w-full object-cover" />
+                            <span class="block truncate px-2 py-1 text-[10px] font-medium text-[#1B4332]">{{ image.uploadedByName || 'Uploader not recorded' }}</span>
+                        </button>
+                    </div>
+                    <p v-else class="mt-2 text-xs text-gray-500">No condition images are attached. Inspect the physical book before selecting its condition.</p>
+                    <p v-if="evidenceFor(returnTarget).length" class="mt-2 text-[11px] text-gray-500">Images are supporting evidence only; inspect the physical book before recording its condition.</p>
+                </section>
+
+                <section class="rounded-xl border border-stone-200 p-3">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">Add inspection images <span v-if="returnForm.book_condition === 'Damaged'" class="text-red-600">*</span></h3>
+                    <input
+                        id="admin-return-evidence"
+                        ref="evidenceInput"
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                        multiple
+                        class="sr-only"
+                        @change="selectEvidenceFiles"
+                    />
+                    <button
+                        type="button"
+                        :disabled="evidenceFiles.length >= 5 || processing"
+                        @click="evidenceInput?.click()"
+                        class="mt-2 inline-flex items-center gap-2 rounded-xl border border-stone-200 px-3 py-2 text-sm font-medium text-[#1B4332] transition hover:bg-stone-50 disabled:opacity-50"
+                    >
+                        <ImagePlus class="h-4 w-4" />
+                        Add images
+                    </button>
+                    <p class="mt-1 text-[11px] text-gray-500">JPG, JPEG, PNG, or WEBP · maximum 5 MB each · up to 5 images. Damage reports require at least one photo.</p>
+                    <div v-if="evidenceFiles.length" class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        <div v-for="(image, index) in evidenceFiles" :key="image.previewUrl" class="relative overflow-hidden rounded-lg border border-stone-200">
+                            <img :src="image.previewUrl" :alt="`Admin inspection image preview ${index + 1}`" class="h-24 w-full object-cover" />
+                            <p class="truncate px-2 py-1 text-[10px] text-gray-600">{{ image.file.name }}</p>
+                            <button type="button" :disabled="processing" @click="removeEvidenceFile(index)" :aria-label="`Remove ${image.file.name}`" class="absolute right-1 top-1 rounded-full bg-white/90 p-1 text-gray-700 shadow hover:bg-white disabled:opacity-50">
+                                <X class="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                    </div>
+                    <p v-if="evidenceError" role="alert" class="mt-2 text-xs text-red-600">{{ evidenceError }}</p>
+                </section>
 
                 <div>
                     <label for="book-condition" class="mb-1 block text-xs font-medium text-gray-700">Book Condition *</label>
@@ -364,20 +497,14 @@ useInertiaPolling(['returnRequests', 'settings'], {
                     <div class="grid gap-3 sm:grid-cols-2">
                         <div>
                             <label for="overdue-fine-amount" class="mb-1 block text-xs font-medium text-gray-700">Overdue Fine Amount (₱)</label>
-                            <div :class="['flex overflow-hidden rounded-lg border bg-white focus-within:ring-2', returnErrors.overdue_fine_amount ? 'border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-[#40916C] focus-within:ring-[#D8F3DC]']">
-                                <span class="flex items-center border-r border-stone-100 px-3 text-sm text-gray-500">₱</span>
-                                <input id="overdue-fine-amount" v-model="returnForm.overdue_fine_amount" type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" class="w-full min-w-0 px-3 py-2 text-sm outline-none" @input="clearReturnFieldError('overdue_fine_amount')" />
-                            </div>
+                            <CurrencyInput id="overdue-fine-amount" v-model="returnForm.overdue_fine_amount" @update:modelValue="clearReturnFieldError('overdue_fine_amount')" />
                             <p class="mt-1 text-[11px] text-gray-500">Suggested: {{ formatPeso(suggestedOverdueFine(returnTarget)) }} at {{ formatPeso(props.settings.overdueRate) }} per day.</p>
                             <p v-if="returnErrors.overdue_fine_amount" role="alert" class="mt-1 text-xs text-red-600">{{ returnErrors.overdue_fine_amount }}</p>
                         </div>
 
                         <div v-if="returnForm.book_condition !== 'Good Condition'">
                             <label for="condition-fine-amount" class="mb-1 block text-xs font-medium text-gray-700">{{ returnForm.book_condition }} Book Fine Amount (₱)</label>
-                            <div :class="['flex overflow-hidden rounded-lg border bg-white focus-within:ring-2', returnErrors.condition_fine_amount ? 'border-red-400 focus-within:ring-red-100' : 'border-stone-200 focus-within:border-[#40916C] focus-within:ring-[#D8F3DC]']">
-                                <span class="flex items-center border-r border-stone-100 px-3 text-sm text-gray-500">₱</span>
-                                <input id="condition-fine-amount" v-model="returnForm.condition_fine_amount" type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" class="w-full min-w-0 px-3 py-2 text-sm outline-none" @input="clearReturnFieldError('condition_fine_amount')" />
-                            </div>
+                            <CurrencyInput id="condition-fine-amount" v-model="returnForm.condition_fine_amount" @update:modelValue="clearReturnFieldError('condition_fine_amount')" />
                             <p class="mt-1 text-[11px] text-gray-500">
                                 Suggested: {{ formatPeso(conditionFine(returnForm.book_condition, returnTarget)) }}
                                 <span v-if="(returnForm.book_condition === 'Destroyed' && props.settings.fineSettings.use_replacement_cost_for_destroyed) || (returnForm.book_condition === 'Lost' && props.settings.fineSettings.use_replacement_cost_for_lost)">based on book replacement cost.</span>
@@ -399,7 +526,9 @@ useInertiaPolling(['returnRequests', 'settings'], {
                     </div>
                 </section>
 
-                <div class="flex justify-end gap-2 pt-1">
+                </div>
+
+                <div class="flex justify-end gap-2 border-t border-stone-100 bg-white px-5 py-3.5 sm:px-6">
                     <button type="button" :disabled="processing" @click="closeReturn" class="rounded-xl border border-stone-200 px-4 py-2 text-xs font-semibold disabled:opacity-50">Cancel</button>
                     <button type="submit" :disabled="processing" class="rounded-xl bg-[#1B4332] px-4 py-2 text-xs font-semibold text-white hover:bg-[#40916C] disabled:opacity-50">
                         {{ processing ? 'Processing...' : 'Confirm Return' }}
@@ -409,9 +538,19 @@ useInertiaPolling(['returnRequests', 'settings'], {
         </div>
 
         <div v-if="rejectTarget" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <form class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" novalidate @submit.prevent="prepareReject">
+            <form class="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" novalidate @submit.prevent="prepareReject">
                 <h3 class="font-serif text-lg font-semibold text-[#1B4332]">Reject Return Request</h3>
                 <p class="mt-1 text-xs text-gray-600">{{ rejectTarget.returnId }} · {{ rejectTarget.bookTitle }}</p>
+                <section class="rounded-xl border border-stone-200 p-3">
+                    <h4 class="text-xs font-semibold uppercase tracking-wider text-gray-500">Condition evidence</h4>
+                    <div v-if="evidenceFor(rejectTarget).length" class="mt-2 grid grid-cols-2 gap-2">
+                        <button v-for="image in evidenceFor(rejectTarget)" :key="image.id" type="button" @click="previewImage = image" class="overflow-hidden rounded-lg border border-stone-200 text-left">
+                            <img :src="image.url" alt="Book condition evidence" class="h-24 w-full object-cover" />
+                            <span class="block px-2 py-1 text-[10px] font-medium text-[#1B4332]">Preview</span>
+                        </button>
+                    </div>
+                    <p v-else class="mt-2 text-xs text-gray-500">No images were attached.</p>
+                </section>
                 <label for="return-rejection-reason" class="mt-4 block text-xs font-medium text-gray-700">Reason *</label>
                 <textarea id="return-rejection-reason" v-model="rejectReason" required maxlength="1000" rows="3" placeholder="Explain why this return request is rejected..." class="mt-1 w-full rounded-xl border border-stone-200 p-3 text-sm" />
                 <p v-if="rejectError" role="alert" class="mt-1 text-xs text-red-600">{{ rejectError }}</p>
@@ -445,5 +584,11 @@ useInertiaPolling(['returnRequests', 'settings'], {
             @close="rejectConfirmOpen = false"
             @confirm="confirmReject"
         />
+        <div v-if="previewImage" class="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label="Condition evidence image preview" @click.self="previewImage = null">
+            <button type="button" @click="previewImage = null" class="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20" aria-label="Close image preview">
+                <X class="h-6 w-6" />
+            </button>
+            <img :src="previewImage.url" alt="Full-size book condition evidence" class="max-h-[90vh] max-w-full rounded-xl object-contain shadow-2xl" />
+        </div>
     </AdminLayout>
 </template>

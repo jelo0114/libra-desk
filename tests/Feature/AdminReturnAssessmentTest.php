@@ -11,8 +11,10 @@ use App\Models\ReturnRequest;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class AdminReturnAssessmentTest extends TestCase
@@ -111,6 +113,7 @@ class AdminReturnAssessmentTest extends TestCase
     public function test_confirm_return_records_each_adjusted_fine_and_audit_details_atomically(): void
     {
         [$admin, $borrower, $book, $borrowing, $returnRequest] = $this->makePendingReturn();
+        Storage::fake('local');
         $existingOverdueFine = Fine::query()->create([
             'borrowing_id' => $borrowing->getKey(),
             'borrower_id' => $borrower->getKey(),
@@ -129,6 +132,12 @@ class AdminReturnAssessmentTest extends TestCase
                 'overdue_fine_amount' => '8.00',
                 'condition_fine_amount' => '30.00',
                 'fine_override_reason' => 'The damage was more extensive than the standard assessment.',
+                'evidence' => [
+                    UploadedFile::fake()->createWithContent(
+                        'damage.png',
+                        base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'),
+                    ),
+                ],
             ],
         );
 

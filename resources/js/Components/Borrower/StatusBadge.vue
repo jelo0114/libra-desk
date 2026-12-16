@@ -16,13 +16,19 @@ const badgeClass = computed(() => {
         case 'Returned':
         case 'Paid':
         case 'Active':
-            return 'bg-[#D8F3DC] text-[#1B4332] border-[#40916C]/25';
+            return 'bg-emerald-50 text-emerald-800 border-emerald-200';
         case 'Borrowed':
             return 'bg-[#1B4332]/10 text-[#1B4332] border-[#1B4332]/20';
         case 'Pending':
+            return 'bg-blue-50 text-blue-700 border-blue-200';
+        case 'Partially Paid':
         case 'Due Soon':
         case 'Return Pending':
             return 'bg-amber-50 text-amber-800 border-amber-200';
+        case 'Damaged':
+            return 'bg-orange-50 text-orange-800 border-orange-200';
+        case 'Destroyed':
+            return 'bg-red-100 text-red-900 border-red-300';
         case 'Overdue':
         case 'Rejected':
         case 'Unavailable':

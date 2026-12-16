@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\User;
+use App\Services\Auth\RememberTokenService;
 use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -215,6 +217,37 @@ class AdminBorrowerController extends Controller
         return User::query()
             ->where('role', User::ROLE_BORROWER)
             ->findOrFail($request->integer('details'));
+    }
+
+    public function resetPassword(Request $request, User $user, RememberTokenService $rememberTokens): RedirectResponse
+    {
+        $this->ensureBorrower($user);
+
+        $defaultPassword = 'libradeskborrower01!';
+
+        DB::transaction(function () use ($request, $user, $rememberTokens, $defaultPassword): void {
+            $user->forceFill([
+                'password' => Hash::make($defaultPassword),
+                'must_change_password' => true,
+                'password_reset_by' => $request->user()->getAuthIdentifier(),
+                'password_reset_at' => now(),
+            ])->save();
+
+            $rememberTokens->revokeAllForUser($user);
+
+            DB::table('sessions')->where('user_id', $user->getKey())->delete();
+
+            $this->logActivity(
+                $request,
+                'Borrower password reset',
+                "Reset password for {$user->name} (@{$user->username})."
+            );
+        });
+
+        return back(303)->with(
+            'status',
+            "Password reset for {$user->name}. Username: {$user->username} | Default Password: {$defaultPassword}"
+        );
     }
 
     private function ensureBorrower(User $user): void

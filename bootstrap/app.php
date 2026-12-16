@@ -1,8 +1,11 @@
 <?php
 
 use App\Http\Middleware\EnsureLibraryOperational;
+use App\Http\Middleware\EnsurePasswordChanged;
 use App\Http\Middleware\EnsureUserRole;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\RestoreRememberedSession;
+use App\Http\Middleware\PreventAuthenticatedResponseCaching;
 use App\Models\User;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -18,7 +21,10 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
+            RestoreRememberedSession::class,
             HandleInertiaRequests::class,
+            EnsurePasswordChanged::class,
+            PreventAuthenticatedResponseCaching::class,
         ]);
 
         $middleware->alias([

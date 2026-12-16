@@ -55,11 +55,16 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'unreadNotificationsCount' => $user
-                ? UserNotification::query()->where('user_id', $user->getKey())->whereNull('read_at')->count()
+                ? UserNotification::query()
+                    ->where('user_id', $user->getKey())
+                    ->where('type', '<>', 'chat')
+                    ->whereNull('read_at')
+                    ->count()
                 : 0,
             'notificationsPreview' => $user
                 ? UserNotification::query()
                     ->where('user_id', $user->getKey())
+                    ->where('type', '<>', 'chat')
                     ->latest('created_at')
                     ->limit(5)
                     ->get(['id', 'title', 'message', 'read_at', 'created_at'])

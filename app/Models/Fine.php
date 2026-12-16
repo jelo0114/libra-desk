@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'fine_type',
     'overdue_days',
     'paid_to',
+    'receipt_number',
 ])]
 class Fine extends Model
 {
@@ -37,6 +38,11 @@ class Fine extends Model
     public function borrower(): BelongsTo
     {
         return $this->belongsTo(User::class, 'borrower_id');
+    }
+
+    public function paidToUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'paid_to');
     }
 
     public function payments(): HasMany

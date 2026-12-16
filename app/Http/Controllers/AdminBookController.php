@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -133,6 +134,49 @@ class AdminBookController extends Controller
         ], 503);
     }
 
+    public function lookup(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'query' => ['required', 'string', 'min:2', 'max:200'],
+        ]);
+
+        try {
+            $response = Http::timeout(8)
+                ->acceptJson()
+                ->get('https://openlibrary.org/search.json', [
+                    'q' => trim($validated['query']),
+                    'limit' => 5,
+                ]);
+
+            if (! $response->successful()) {
+                return response()->json(['results' => [], 'message' => 'Book lookup service is temporarily unavailable.'], 502);
+            }
+
+            $docs = $response->json('docs', []);
+            $results = collect($docs)->map(function (array $doc): array {
+                $isbns = $doc['isbn'] ?? [];
+                $isbn13 = collect($isbns)->first(fn ($i) => strlen((string) $i) === 13);
+                $isbn = $isbn13 ?: ($isbns[0] ?? null);
+                $coverId = $doc['cover_i'] ?? null;
+
+                return [
+                    'title' => $doc['title'] ?? '',
+                    'author' => isset($doc['author_name']) ? implode(', ', array_slice($doc['author_name'], 0, 2)) : '',
+                    'isbn' => $isbn ? (string) $isbn : '',
+                    'publisher' => $doc['publisher'][0] ?? '',
+                    'publishedYear' => $doc['first_publish_year'] ?? null,
+                    'category' => $doc['subject'][0] ?? '',
+                    'description' => is_string($doc['first_sentence'][0] ?? null) ? $doc['first_sentence'][0] : '',
+                    'coverUrl' => $coverId ? "https://covers.openlibrary.org/b/id/{$coverId}-L.jpg" : '',
+                ];
+            })->filter(fn (array $r) => $r['title'] !== '')->values()->all();
+
+            return response()->json(['results' => $results]);
+        } catch (\Throwable) {
+            return response()->json(['results' => [], 'message' => 'Unable to reach book lookup service.'], 502);
+        }
+    }
+
     public function store(Request $request, NotificationService $notifications): RedirectResponse
     {
         $mode = $request->validate([
@@ -191,7 +235,7 @@ class AdminBookController extends Controller
         }
 
         $coverPath = $this->storeCover($request);
-        unset($validated['cover_image']);
+        unset($validated['cover_image'], $validated['cover_image_url']);
 
         if ($coverPath !== null) {
             $validated['cover_image'] = $coverPath;
@@ -224,7 +268,7 @@ class AdminBookController extends Controller
     {
         $validated = $request->validate($this->rules($book));
         $coverPath = $this->storeCover($request);
-        unset($validated['cover_image']);
+        unset($validated['cover_image'], $validated['cover_image_url']);
 
         if ($coverPath !== null) {
             $validated['cover_image'] = $coverPath;
@@ -373,6 +417,7 @@ class AdminBookController extends Controller
             'total_copies' => ['required', 'integer', 'min:'.($book === null ? 1 : 0)],
             'replacement_cost' => ['required', 'numeric', 'min:0', 'max:99999999.99'],
             'cover_image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'cover_image_url' => ['nullable', 'url', 'max:2048'],
         ];
 
         if ($includeBookCode) {
@@ -421,19 +466,71 @@ class AdminBookController extends Controller
 
     private function storeCover(Request $request): ?string
     {
-        if (! $request->hasFile('cover_image')) {
-            return null;
+        if ($request->hasFile('cover_image')) {
+            $path = $request->file('cover_image')->store('books', 'public');
+
+            if (! is_string($path) || $path === '') {
+                throw ValidationException::withMessages([
+                    'cover_image' => 'The cover image could not be uploaded. Please try again.',
+                ]);
+            }
+
+            return $path;
         }
 
-        $path = $request->file('cover_image')->store('books', 'public');
-
-        if (! is_string($path) || $path === '') {
-            throw ValidationException::withMessages([
-                'cover_image' => 'The cover image could not be uploaded. Please try again.',
-            ]);
+        if ($request->filled('cover_image_url')) {
+            return $this->downloadRemoteCover((string) $request->input('cover_image_url'));
         }
 
-        return $path;
+        return null;
+    }
+
+    private function downloadRemoteCover(string $url): string
+    {
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = (string) ($parts['host'] ?? '');
+
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            throw ValidationException::withMessages(['cover_image_url' => 'Enter a valid HTTP or HTTPS image URL.']);
+        }
+
+        $ip = gethostbyname($host);
+        if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            throw ValidationException::withMessages(['cover_image_url' => 'Unsafe or private network image URLs are not allowed.']);
+        }
+
+        try {
+            $response = Http::timeout(8)->get($url);
+        } catch (\Throwable) {
+            throw ValidationException::withMessages(['cover_image_url' => 'Could not download the cover image from that URL.']);
+        }
+
+        if (! $response->successful()) {
+            throw ValidationException::withMessages(['cover_image_url' => 'The cover image URL returned an error or is unavailable.']);
+        }
+
+        $bytes = $response->body();
+        if (strlen($bytes) === 0 || strlen($bytes) > 5 * 1024 * 1024) {
+            throw ValidationException::withMessages(['cover_image_url' => 'Downloaded cover image must be between 1 byte and 5 MB.']);
+        }
+
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $mime = (string) $finfo->buffer($bytes);
+        $extMap = [
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+        ];
+
+        if (! isset($extMap[$mime])) {
+            throw ValidationException::withMessages(['cover_image_url' => 'The URL must point to a valid JPG, JPEG, PNG, or WEBP image.']);
+        }
+
+        $filename = 'books/'.bin2hex(random_bytes(16)).'.'.$extMap[$mime];
+        Storage::disk('public')->put($filename, $bytes);
+
+        return $filename;
     }
 
     private function coverImageUrl(?string $path): ?string

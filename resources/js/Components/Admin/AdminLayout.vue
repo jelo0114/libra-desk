@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { Link, router, usePage } from '@inertiajs/vue3';
 import LibraLogo from '@/Components/LibraLogo.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
-import ChatWidget from '@/Components/ChatWidget.vue';
 import NotificationDetailsModal from '@/Components/NotificationDetailsModal.vue';
 import { dismissToast, useAdminPrototype } from '@/Stores/borrowerPrototypeStore';
 import {
@@ -12,7 +11,6 @@ import {
     Bell,
     BookCopy,
     BookOpen,
-    ChevronDown,
     ClipboardList,
     FileBarChart2,
     FolderTree,
@@ -40,7 +38,6 @@ const props = defineProps({
 
 const page = usePage();
 const adminPrototype = useAdminPrototype();
-const { state } = adminPrototype;
 const isPrototypePage = computed(
     () => props.prototypeMode || page.url.startsWith('/prototype/admin_dashboard')
 );
@@ -54,7 +51,6 @@ const compactLayout = computed(() =>
     page.props.userSettings?.accountPreferences?.compact_layout === true
 );
 const sidebarOpen = ref(false);
-const profileDropdownOpen = ref(false);
 const notificationDropdownOpen = ref(false);
 const logoutConfirmOpen = ref(false);
 const logoutProcessing = ref(false);
@@ -147,20 +143,6 @@ const isActive = (item) => {
     if (item.exact) return current === item.href;
     return current.startsWith(item.href);
 };
-
-const displayName = computed(
-    () => page.props.auth?.user?.name
-        || (isPrototypePage.value ? state.adminProfile.name : 'Administrator')
-);
-
-const initials = computed(() =>
-    displayName.value
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase()
-);
 
 const logout = () => {
     if (props.prototypeMode || page.url.startsWith('/prototype/')) {
@@ -310,54 +292,6 @@ const openNotification = (notification) => {
                             </div>
                         </div>
 
-                        <ChatWidget is-admin />
-
-                        <div class="relative">
-                            <button
-                                type="button"
-                                @click="profileDropdownOpen = !profileDropdownOpen"
-                                class="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white py-1.5 pl-1.5 pr-3 hover:border-[#40916C] transition-colors"
-                            >
-                                <img v-if="page.props.auth?.user?.profilePhotoUrl" :src="page.props.auth.user.profilePhotoUrl" alt="" class="h-7 w-7 rounded-lg object-cover" />
-                                <div v-else class="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1B4332] text-xs font-bold text-[#D8F3DC]">
-                                    {{ initials }}
-                                </div>
-                                <span class="hidden sm:inline text-xs font-semibold text-[#1F2937]">
-                                    {{ displayName }}
-                                </span>
-                                <ChevronDown class="h-3.5 w-3.5 text-gray-400" />
-                            </button>
-
-                            <div
-                                v-if="profileDropdownOpen"
-                                class="absolute right-0 mt-2 w-48 rounded-xl border border-stone-200 bg-white py-1.5 shadow-lg"
-                            >
-                                <Link
-                                    :href="`${basePrefix}/profile`"
-                                    @click="profileDropdownOpen = false"
-                                    class="flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1F2937] hover:bg-[#F8F5EE]"
-                                >
-                                    <User class="h-3.5 w-3.5 text-[#40916C]" />
-                                    <span>Admin Profile</span>
-                                </Link>
-                                <Link
-                                    :href="`${basePrefix}/settings`"
-                                    @click="profileDropdownOpen = false"
-                                    class="flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1F2937] hover:bg-[#F8F5EE]"
-                                >
-                                    <Settings class="h-3.5 w-3.5 text-[#40916C]" />
-                                    <span>System Settings</span>
-                                </Link>
-                                <button
-                                    type="button"
-                                    @click="logout"
-                                    class="flex w-full items-center gap-2 px-4 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
-                                >
-                                    <LogOut class="h-3.5 w-3.5" />
-                                    <span>Logout</span>
-                                </button>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </header>

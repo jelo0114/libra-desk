@@ -11,6 +11,7 @@ const props = defineProps({ returnRequests: { type: Array, default: () => [] } }
 const search = ref('');
 const statusFilter = ref('All');
 const detailItem = ref(null);
+const previewImage = ref(null);
 const formatPeso = (amount) => `₱${Number(amount || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const filteredRequests = computed(() => {
@@ -133,6 +134,16 @@ useInertiaPolling(['returnRequests']);
                             <p class="mt-2 whitespace-pre-line text-sm leading-6 text-slate-600">{{ detailItem.notes }}</p>
                         </section>
 
+                        <section v-if="detailItem.evidenceImages?.length" class="rounded-2xl border border-slate-200 p-4">
+                            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Admin inspection images</h3>
+                            <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                                <button v-for="image in detailItem.evidenceImages" :key="image.id" type="button" @click="previewImage = image" class="overflow-hidden rounded-xl border border-slate-200 text-left">
+                                    <img :src="image.url" alt="Administrator-added book condition evidence" class="h-28 w-full object-cover" />
+                                    <span class="block truncate px-2 py-1 text-[10px] font-medium text-[#1B4332]">Added by {{ image.uploadedByName || 'library staff' }}</span>
+                                </button>
+                            </div>
+                        </section>
+
                         <section v-if="Number(detailItem.overdueFee) > 0 || Number(detailItem.damageFee) > 0" class="rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
                             <div class="flex items-center gap-2">
                                 <AlertCircle class="h-4 w-4 text-amber-700" />
@@ -152,5 +163,11 @@ useInertiaPolling(['returnRequests']);
                 </article>
             </div>
         </Transition>
+        <div v-if="previewImage" class="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label="Condition image preview" @click.self="previewImage = null">
+            <button type="button" @click="previewImage = null" class="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20" aria-label="Close image preview">
+                <X class="h-6 w-6" />
+            </button>
+            <img :src="previewImage.url" alt="Full-size book condition evidence" class="max-h-[90vh] max-w-full rounded-xl object-contain shadow-2xl" />
+        </div>
     </BorrowerLayout>
 </template>

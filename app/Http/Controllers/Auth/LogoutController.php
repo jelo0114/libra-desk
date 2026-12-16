@@ -3,21 +3,22 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Services\Auth\RememberTokenService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cookie;
 
 class LogoutController extends Controller
 {
-    /**
-     * Destroy an authenticated session.
-     */
+    public function __construct(
+        private readonly RememberTokenService $rememberTokens,
+    ) {}
+
     public function __invoke(Request $request): RedirectResponse
     {
-        $guard = Auth::guard('web');
-        $guard->logout();
-        Cookie::queue(Cookie::forget($guard->getRecallerName()));
+        $this->rememberTokens->revokeCookieToken($request);
+
+        Auth::guard('web')->logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
