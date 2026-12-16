@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\EmailVerification;
 use App\Models\User;
+use App\Services\Auth\BorrowerAccountCreator;
 use App\Services\Auth\EmailVerificationMailer;
 use App\Services\Auth\PendingBorrowerRegistrationStore;
-use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -83,7 +83,7 @@ class EmailVerificationController extends Controller
     public function verify(
         Request $request,
         PendingBorrowerRegistrationStore $pendingRegistrations,
-        NotificationService $notifications,
+        BorrowerAccountCreator $accountCreator,
     ): RedirectResponse {
         $validated = $request->validate([
             'code' => ['required', 'digits:6'],
@@ -91,7 +91,7 @@ class EmailVerificationController extends Controller
         $token = $this->pendingToken($request);
 
         if ($token !== null) {
-            return $this->verifyPendingRegistration($request, $token, $validated['code'], $pendingRegistrations, $notifications);
+            return $this->verifyPendingRegistration($request, $token, $validated['code'], $pendingRegistrations, $accountCreator);
         }
 
         return $this->verifyLegacyRegistration($request, $validated['code']);
@@ -133,13 +133,13 @@ class EmailVerificationController extends Controller
         string $token,
         string $code,
         PendingBorrowerRegistrationStore $pendingRegistrations,
-        NotificationService $notifications,
+        BorrowerAccountCreator $accountCreator,
     ): RedirectResponse {
         $result = $pendingRegistrations->withLock($token, function () use (
             $token,
             $code,
             $pendingRegistrations,
-            $notifications,
+            $accountCreator,
         ): string {
             $pending = $pendingRegistrations->get($token);
             if ($pending === null) {
@@ -161,7 +161,7 @@ class EmailVerificationController extends Controller
                 return 'invalid';
             }
 
-            BorrowerRegistrationController::createVerifiedBorrower($pending, $notifications);
+            $accountCreator->create($pending);
             $pendingRegistrations->forget($token, (string) $pending['email']);
 
             return 'verified';
@@ -328,6 +328,7 @@ class EmailVerificationController extends Controller
         });
 
         if ($result === 'missing') {
+            $pendingRegistrations->releaseEmail($validated['email'], $token);
             $request->session()->forget(self::PENDING_TOKEN_SESSION_KEY);
 
             return redirect()->route('register');

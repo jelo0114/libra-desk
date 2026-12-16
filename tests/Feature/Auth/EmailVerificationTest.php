@@ -3,16 +3,18 @@
 namespace Tests\Feature\Auth;
 
 use App\Mail\EmailVerificationCode;
+use App\Models\EmailVerification;
 use App\Models\User;
 use App\Services\Auth\EmailVerificationMailer;
 use App\Services\Auth\PendingBorrowerRegistrationStore;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Mockery;
 use RuntimeException;
@@ -20,14 +22,13 @@ use Tests\TestCase;
 
 class EmailVerificationTest extends TestCase
 {
-    use RefreshDatabase;
-
     private string $pendingCachePath;
 
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->createTestSchema();
         $this->pendingCachePath = storage_path('framework/testing/pending-registrations-'.Str::uuid());
         config([
             'cache.stores.file.path' => $this->pendingCachePath,
@@ -85,6 +86,12 @@ class EmailVerificationTest extends TestCase
             'action' => 'Borrower account registered',
         ]);
         $this->assertNull(app(PendingBorrowerRegistrationStore::class)->get($token));
+
+        $this->post('/login', [
+            'username' => 'email_reader',
+            'access_code' => 'ReaderPass123',
+        ])->assertRedirect(route('borrower.dashboard'));
+        $this->assertAuthenticatedAs($borrower);
     }
 
     public function test_mail_failure_keeps_registration_in_file_cache_and_creates_no_sql_records(): void
@@ -109,7 +116,7 @@ class EmailVerificationTest extends TestCase
             ->get((string) session('pending_email_verification_token'));
         $this->assertIsArray($pending);
         $this->assertTrue(Hash::check('ReaderPass123', $pending['password_hash']));
-        $this->assertTrue(\Illuminate\Support\Carbon::parse($pending['expires_at'])->isPast());
+        $this->assertTrue(Carbon::parse($pending['expires_at'])->isPast());
         $this->assertNull($pending['last_sent_at']);
         $this->assertDatabaseMissing('users', ['username' => 'email_reader']);
         $this->assertDatabaseCount('email_verifications', 0);
@@ -175,7 +182,7 @@ class EmailVerificationTest extends TestCase
             ->assertRedirect(route('verification.notice'))
             ->assertSessionHas('status', 'A new verification code has been sent to your email.');
 
-        $newCode = $this->sentCode(except: $oldCode);
+        $newCode = $this->sentCode(except: $oldCode, recipient: 'reader@example.test');
         $this->assertNotSame($oldCode, $newCode);
         $this->from('/verify-email')
             ->post('/verify-email', ['code' => $oldCode])
@@ -204,7 +211,7 @@ class EmailVerificationTest extends TestCase
         $this->assertDatabaseMissing('users', ['email' => 'new.reader@example.test']);
         $this->assertDatabaseCount('users', 0);
 
-        $newCode = $this->sentCode(except: $oldCode);
+        $newCode = $this->sentCode(except: $oldCode, recipient: 'new.reader@example.test');
         $this->from('/verify-email')
             ->post('/verify-email', ['code' => $oldCode])
             ->assertSessionHasErrors('code');
@@ -231,6 +238,10 @@ class EmailVerificationTest extends TestCase
         ]));
         $code = $this->sentCode();
 
+        $this->from('/verify-email')
+            ->post('/verify-email/change-email', ['email' => 'existing.reader@example.test'])
+            ->assertSessionHasErrors('email');
+
         User::factory()->create([
             'email' => 'racing.reader@example.test',
         ]);
@@ -248,7 +259,7 @@ class EmailVerificationTest extends TestCase
             'email' => 'legacy.reader@example.test',
             'email_verified_at' => null,
         ]);
-        \App\Models\EmailVerification::query()->create([
+        EmailVerification::query()->create([
             'user_id' => $user->getKey(),
             'verification_code' => Hash::make('123456'),
             'expires_at' => now()->addMinutes(10),
@@ -284,19 +295,75 @@ class EmailVerificationTest extends TestCase
         Mail::fake();
     }
 
-    private function sentCode(?string $except = null): string
+    private function sentCode(?string $except = null, ?string $recipient = null): string
     {
         $code = null;
-        Mail::assertSent(EmailVerificationCode::class, function (EmailVerificationCode $mail) use (&$code, $except): bool {
-            if ($except === null || $mail->code !== $except) {
+        Mail::assertSent(EmailVerificationCode::class, function (EmailVerificationCode $mail) use (&$code, $except, $recipient): bool {
+            $matchesCode = $except === null || $mail->code !== $except;
+            $matchesRecipient = $recipient === null || $mail->hasTo($recipient);
+
+            if ($matchesCode && $matchesRecipient) {
                 $code = $mail->code;
             }
 
-            return $except === null || $mail->code !== $except;
+            return $matchesCode && $matchesRecipient;
         });
 
         $this->assertIsString($code);
 
         return $code;
+    }
+
+    private function createTestSchema(): void
+    {
+        Schema::create('users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->string('username')->unique();
+            $table->string('email')->nullable()->unique();
+            $table->string('password');
+            $table->string('role')->default('Borrower');
+            $table->string('borrower_id')->nullable()->unique();
+            $table->string('status')->default('Active');
+            $table->timestamp('email_verified_at')->nullable();
+            $table->string('remember_token')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('profile_photo_path')->nullable();
+            $table->text('address')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('activity_logs', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->string('action');
+            $table->text('description');
+            $table->timestamp('created_at')->useCurrent();
+        });
+        Schema::create('user_notifications', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('event_key')->unique();
+            $table->string('type');
+            $table->string('title');
+            $table->text('message');
+            $table->timestamp('read_at')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('system_settings', function (Blueprint $table): void {
+            $table->id();
+            $table->boolean('allow_borrower_registration')->nullable();
+            $table->string('default_borrower_status')->nullable();
+            $table->json('admin_notification_preferences')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('email_verifications', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id')->unique();
+            $table->string('verification_code');
+            $table->timestamp('expires_at');
+            $table->timestamp('last_sent_at')->nullable();
+            $table->unsignedTinyInteger('attempts')->default(0);
+            $table->timestamps();
+        });
     }
 }

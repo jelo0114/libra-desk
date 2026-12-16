@@ -28,7 +28,7 @@ class EmailVerificationMailer
         }
 
         if (
-            str_ends_with(strtolower($host), 'gmail.com')
+            strtolower($host) === 'smtp.gmail.com'
             && (trim((string) ($smtp['username'] ?? '')) === '' || trim((string) ($smtp['password'] ?? '')) === '')
         ) {
             throw new RuntimeException('Gmail SMTP authentication credentials are not configured.');

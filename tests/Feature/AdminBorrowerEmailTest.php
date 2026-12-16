@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -12,7 +11,43 @@ use Tests\TestCase;
 
 class AdminBorrowerEmailTest extends TestCase
 {
-    use RefreshDatabase;
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Schema::create('users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->string('username')->unique();
+            $table->string('email')->nullable()->unique();
+            $table->string('password');
+            $table->string('role')->default('Borrower');
+            $table->string('borrower_id')->nullable()->unique();
+            $table->string('status')->default('Active');
+            $table->timestamp('email_verified_at')->nullable();
+            $table->string('remember_token')->nullable();
+            $table->string('phone')->nullable();
+            $table->string('profile_photo_path')->nullable();
+            $table->text('address')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('user_settings', function (Blueprint $table): void {
+            $table->unsignedBigInteger('user_id')->primary();
+            $table->json('account_preferences')->nullable();
+            $table->json('notification_preferences')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('user_notifications', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('event_key')->unique();
+            $table->string('type');
+            $table->string('title');
+            $table->text('message');
+            $table->timestamp('read_at')->nullable();
+            $table->timestamps();
+        });
+    }
 
     public function test_only_admins_receive_borrower_email_in_the_borrowers_list(): void
     {
